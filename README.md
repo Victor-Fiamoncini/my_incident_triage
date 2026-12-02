@@ -34,7 +34,28 @@ uv tool install pre-commit
 pre-commit install    # commit-msg hook (commitlint)
 ```
 
-Usage instructions will be added as Slice 1 lands.
+### Triage an Alert from the CLI
+
+```sh
+uv sync
+export AWS_REGION=us-east-1                 # plus AWS credentials with Bedrock access
+uv run incident-triage triage examples/alert.json   # or `-` to read the Alert from stdin
+```
+
+The CLI refuses to start when Bedrock credentials or the region are missing. Optional settings:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `BEDROCK_TRIAGE_MODEL_ID` | `global.anthropic.claude-haiku-5-5` | Model used by the `triage` node |
+| `MAX_TOKENS_PER_CALL` | `1024` | Output cap per model call |
+
+### Tests
+
+```sh
+uv run pytest          # fast suite, no network
+uv run pytest -m live  # opt-in: calls real Amazon Bedrock
+uv run mypy
+```
 
 ## Contributing
 
