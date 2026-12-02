@@ -1,6 +1,7 @@
 """The `diagnose_and_propose` node: root cause, confidence, explanation, suggested fix and test, as a Proposal."""
 
 import json
+from collections.abc import Mapping
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -34,6 +35,14 @@ class SuggestedTest(BaseModel):
         description="The test as replacement blocks on the spec file at `path`, only when that file was shown.",
     )
 
+    def is_change_to(self, files_read: Mapping[str, CodeSnippet]) -> bool:
+        """Whether the test is expressed as replacement blocks on its spec file, and that file was read."""
+        return (
+            self.path in files_read
+            and bool(self.replacements)
+            and all(block.path == self.path for block in self.replacements)
+        )
+
 
 class ProposalAnswer(BaseModel):
     """What the model answers for the `diagnose_and_propose` node."""
@@ -57,8 +66,11 @@ class Proposal(BaseModel):
     suggested_test: SuggestedTest
     test_in_patch: bool
     """Whether the suggested test is part of the patch (as a change to its spec file) rather than kept as text."""
+    test_problems: list[str]
+    """Why a test expressed as a change to its spec file was kept as text instead."""
     patch: Patch
-    """The diff generated from every replacement block; it has none when any block cannot be applied."""
+    """The diff generated from the fix's replacement blocks (and the test's, when they apply too); it has none when
+    any block of the fix cannot be applied."""
 
 
 def diagnose_and_propose(
@@ -76,11 +88,14 @@ def diagnose_and_propose(
     )
     files_read = {snippet.path: snippet for snippet in code_reading.code_snippets}
     test = answer.suggested_test
-    test_in_patch = (
-        test.path in files_read
-        and bool(test.replacements)
-        and all(block.path == test.path for block in test.replacements)
-    )
+    patch = build_patch(answer.replacements, files_read)
+    test_in_patch, test_problems = False, []
+    if patch.unified_diff is not None and test.is_change_to(files_read):
+        with_test = build_patch([*answer.replacements, *test.replacements], files_read)
+        if with_test.unified_diff is not None:
+            patch, test_in_patch = with_test, True
+        else:
+            test_problems = with_test.problems
     return Proposal(
         root_cause=answer.root_cause,
         confidence_score=answer.confidence_score,
@@ -88,7 +103,8 @@ def diagnose_and_propose(
         replacements=answer.replacements,
         suggested_test=test,
         test_in_patch=test_in_patch,
-        patch=build_patch([*answer.replacements, *(test.replacements if test_in_patch else [])], files_read),
+        test_problems=test_problems,
+        patch=patch,
     )
 
 

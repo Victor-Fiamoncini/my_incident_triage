@@ -175,3 +175,26 @@ def test_a_fix_without_any_change_says_why_there_is_no_patch(run_cli: RunCli) ->
     _, out, _ = run_cli(alert(), scripted_model(proposal=answer(replacements=[])), code_host=host())
 
     assert "Patch: none, the suggested fix cannot be applied\n  the suggested fix changes nothing\n" in out
+
+
+def test_a_test_change_that_cannot_be_applied_keeps_the_fix_and_the_test_as_text(run_cli: RunCli) -> None:
+    files = {CONTROLLER: CONTROLLER_SOURCE, SPEC: SPEC_SOURCE}
+    unanchored = SuggestedTest(
+        path=SPEC,
+        code='it "returns 404 for an unknown profile"',
+        replacements=[Replacement(path=SPEC, original="describe ProfilesController", new="x")],
+    )
+
+    _, out, _ = run_cli(
+        alert(CONTROLLER, SPEC),
+        scripted_model(proposal=answer(suggested_test=unanchored)),
+        code_host=host(files),
+    )
+
+    assert (
+        f"Suggested test ({SPEC}):\n"
+        '  it "returns 404 for an unknown profile"\n'
+        "  kept as text: spec/requests/profiles_spec.rb: the original snippet does not occur in the file\n"
+    ) in out
+    assert "Patch:\n--- a/app/controllers/profiles_controller.rb\n" in out
+    assert "--- a/spec/" not in out

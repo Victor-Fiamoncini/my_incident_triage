@@ -62,6 +62,8 @@ def _write_proposal(stdout: TextIO, proposal: Proposal) -> None:
         stdout.write(f"Suggested test: included in the patch as a change to {test.path}\n")
     else:
         stdout.write(f"Suggested test ({test.path}):\n{_indent(test.code)}")
+        for problem in proposal.test_problems:
+            stdout.write(f"  kept as text: {problem}\n")
     if proposal.patch.unified_diff is not None:
         stdout.write(f"Patch:\n{proposal.patch.unified_diff}")
     else:
