@@ -26,7 +26,11 @@ _Avoid_: project, app, service
 
 **Ref**:
 The code reference (branch) where the error happened; it is where the Investigation reads code and the base of any Pull Request.
-_Avoid_: default_branch, base branch
+_Avoid_: base branch; default_branch when the Ref is meant (that is the Default Branch)
+
+**Default Branch**:
+The Target Repository's main line of development, where production code lives. An Incident's Ref may be the Default Branch or a Drill branch; it is never assumed to be the Default Branch.
+_Avoid_: main branch, Ref (when the main line is meant)
 
 **Drill**:
 An Incident provoked on purpose from a bug planted on a `drill/*` branch of the Target Repository, never on its default branch.
