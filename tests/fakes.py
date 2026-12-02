@@ -4,6 +4,9 @@ from dataclasses import dataclass, field
 
 from pydantic import BaseModel
 
+from incident_triage.proposal import ProposalAnswer, SuggestedTest
+from incident_triage.triage import TriageAssessment
+
 
 @dataclass(frozen=True)
 class RecordedCall:
@@ -64,3 +67,23 @@ class InMemoryCodeHost:
         self.searches.append(RecordedSearch(repository=repository, query=query))
         files = self.trees.get(self.default_branch, {})
         return sorted(path for path, content in files.items() if query in content)
+
+
+def scripted_model(
+    triage: TriageAssessment | None = None,
+    proposal: ProposalAnswer | None = None,
+) -> ScriptedLanguageModel:
+    """A `ScriptedLanguageModel` answering every Investigation node, with placeholder answers where not given."""
+    return ScriptedLanguageModel(
+        script={
+            "triage": triage or TriageAssessment(severity="low", summary="x"),
+            "diagnose_and_propose": proposal
+            or ProposalAnswer(
+                root_cause="x",
+                confidence_score=0.5,
+                explanation="x",
+                replacements=[],
+                suggested_test=SuggestedTest(path="spec/x_spec.rb", code="x", replacements=[]),
+            ),
+        }
+    )

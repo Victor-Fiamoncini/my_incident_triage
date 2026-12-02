@@ -7,6 +7,7 @@ from .code_host import CodeHost
 from .code_reading import CodeReading
 from .investigation import build_investigation_graph
 from .language_model import LanguageModel
+from .proposal import Proposal
 from .triage import Severity
 
 
@@ -16,6 +17,7 @@ class InvestigationResult:
     severity: Severity
     summary: str
     code_reading: CodeReading
+    proposal: Proposal
 
 
 class IncidentService:
@@ -29,4 +31,5 @@ class IncidentService:
             severity=final_state["severity"],
             summary=final_state["summary"],
             code_reading=final_state["code_reading"],
+            proposal=final_state["proposal"],
         )

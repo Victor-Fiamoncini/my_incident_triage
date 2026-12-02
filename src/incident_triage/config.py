@@ -9,7 +9,9 @@ from .bedrock import BedrockLanguageModel
 from .github import GitHubCodeHost
 
 DEFAULT_TRIAGE_MODEL_ID = "global.anthropic.claude-haiku-5-5"
-DEFAULT_MAX_TOKENS_PER_CALL = 1024
+DEFAULT_DIAGNOSIS_MODEL_ID = "global.anthropic.claude-sonnet-5-5"
+# Room for a Proposal with its replacement blocks and suggested test.
+DEFAULT_MAX_TOKENS_PER_CALL = 4096
 
 
 class ConfigurationError(Exception):
@@ -37,7 +39,10 @@ def language_model_from_environment(environ: Mapping[str, str] | None = None) ->
 
     return BedrockLanguageModel(
         region=region,
-        models={"triage": env.get("BEDROCK_TRIAGE_MODEL_ID", DEFAULT_TRIAGE_MODEL_ID)},
+        models={
+            "triage": env.get("BEDROCK_TRIAGE_MODEL_ID", DEFAULT_TRIAGE_MODEL_ID),
+            "diagnose_and_propose": env.get("BEDROCK_DIAGNOSIS_MODEL_ID", DEFAULT_DIAGNOSIS_MODEL_ID),
+        },
         max_tokens=max_tokens,
     )
 
