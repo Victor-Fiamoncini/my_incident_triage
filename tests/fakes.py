@@ -19,9 +19,7 @@ class ScriptedLanguageModel:
     script: dict[str, BaseModel]
     calls: list[RecordedCall] = field(default_factory=list)
 
-    def generate[T: BaseModel](
-        self, *, task: str, system: str, prompt: str, output: type[T]
-    ) -> T:
+    def generate[T: BaseModel](self, *, task: str, system: str, prompt: str, output: type[T]) -> T:
         self.calls.append(RecordedCall(task=task, system=system, prompt=prompt))
         response = self.script[task]
         return output.model_validate(response.model_dump())

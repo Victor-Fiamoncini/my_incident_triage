@@ -124,11 +124,12 @@ def test_a_missing_ref_is_an_error() -> None:
         code_host.get_tree(REPOSITORY, "drill/deleted")
 
 
-
 def test_tree_at_a_commit_sha_ref() -> None:
     code_host = host(
         {
-            f"GET /repos/{REPOSITORY}/commits/c0ffee": respond(200, {"sha": "c0ffee", "commit": {"tree": {"sha": "t1"}}}),
+            f"GET /repos/{REPOSITORY}/commits/c0ffee": respond(
+                200, {"sha": "c0ffee", "commit": {"tree": {"sha": "t1"}}}
+            ),
             f"GET /repos/{REPOSITORY}/git/trees/t1?recursive=1": respond(
                 200, {"truncated": False, "tree": [{"path": "Gemfile", "type": "blob"}]}
             ),

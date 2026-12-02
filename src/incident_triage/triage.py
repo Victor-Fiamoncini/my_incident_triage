@@ -51,9 +51,5 @@ def _at_least(severity: Severity, floor: Severity) -> Severity:
 
 def triage(incident: SanitizedIncident, language_model: LanguageModel) -> TriageAssessment:
     prompt = "Incident:\n" + incident.model_dump_json(indent=2)
-    assessment = language_model.generate(
-        task="triage", system=SYSTEM_PROMPT, prompt=prompt, output=TriageAssessment
-    )
-    return assessment.model_copy(
-        update={"severity": _at_least(assessment.severity, severity_floor(incident))}
-    )
+    assessment = language_model.generate(task="triage", system=SYSTEM_PROMPT, prompt=prompt, output=TriageAssessment)
+    return assessment.model_copy(update={"severity": _at_least(assessment.severity, severity_floor(incident))})

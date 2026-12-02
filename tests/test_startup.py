@@ -38,9 +38,7 @@ def no_aws_credentials(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
 
 @pytest.mark.usefixtures("no_aws_credentials")
-def test_cli_refuses_to_start_without_bedrock_credentials(
-    capsys: pytest.CaptureFixture[str], tmp_path: Path
-) -> None:
+def test_cli_refuses_to_start_without_bedrock_credentials(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     alert = tmp_path / "alert.json"
     alert.write_text("{}")
 
@@ -87,9 +85,7 @@ def bedrock_credentials_only(no_aws_credentials: None, monkeypatch: pytest.Monke
 
 
 @pytest.mark.usefixtures("bedrock_credentials_only")
-def test_cli_refuses_to_start_without_github_credentials(
-    capsys: pytest.CaptureFixture[str], tmp_path: Path
-) -> None:
+def test_cli_refuses_to_start_without_github_credentials(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     alert = tmp_path / "alert.json"
     alert.write_text("{}")
 

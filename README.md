@@ -31,7 +31,7 @@ Python 3.14 · uv · pydantic · FastAPI · LangGraph · Amazon Bedrock · Langf
 ```sh
 mise install          # Python, uv and Terraform at the pinned versions
 uv tool install pre-commit
-pre-commit install    # commit-msg hook (commitlint)
+pre-commit install    # hooks: commitlint, ruff, mypy, pytest
 ```
 
 ### Triage an Alert from the CLI
@@ -58,7 +58,10 @@ The CLI refuses to start when Bedrock credentials, the region or `GITHUB_TOKEN` 
 uv run pytest          # fast suite, no network
 uv run pytest -m live  # opt-in: calls real Amazon Bedrock and GitHub (needs GITHUB_TOKEN)
 uv run mypy
+uv run ruff check && uv run ruff format --check
 ```
+
+CI (`.github/workflows/ci.yml`) runs the same checks on every pull request and on `master`.
 
 ## Contributing
 
