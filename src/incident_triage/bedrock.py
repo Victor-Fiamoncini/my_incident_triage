@@ -22,9 +22,7 @@ class BedrockLanguageModel:
         except KeyError:
             raise ValueError(f"No Bedrock model configured for task {task!r}.") from None
 
-    def generate[T: BaseModel](
-        self, *, task: str, system: str, prompt: str, output: type[T]
-    ) -> T:
+    def generate[T: BaseModel](self, *, task: str, system: str, prompt: str, output: type[T]) -> T:
         structured: Any = self._client(task).with_structured_output(output, method="json_schema")
         answer = structured.invoke([("system", system), ("human", prompt)])
         return output.model_validate(answer)

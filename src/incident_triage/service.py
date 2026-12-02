@@ -3,26 +3,30 @@
 from dataclasses import dataclass
 
 from .alert import Alert
+from .code_host import CodeHost
+from .code_reading import CodeReading
 from .investigation import build_investigation_graph
 from .language_model import LanguageModel
 from .triage import Severity
 
 
 @dataclass(frozen=True)
-class TriageResult:
+class InvestigationResult:
     incident_id: str
     severity: Severity
     summary: str
+    code_reading: CodeReading
 
 
 class IncidentService:
-    def __init__(self, language_model: LanguageModel) -> None:
-        self._graph = build_investigation_graph(language_model)
+    def __init__(self, language_model: LanguageModel, code_host: CodeHost) -> None:
+        self._graph = build_investigation_graph(language_model, code_host)
 
-    def triage_alert(self, alert: Alert) -> TriageResult:
+    def investigate_alert(self, alert: Alert) -> InvestigationResult:
         final_state = self._graph.invoke({"alert": alert})
-        return TriageResult(
+        return InvestigationResult(
             incident_id=alert.incident_id,
             severity=final_state["severity"],
             summary=final_state["summary"],
+            code_reading=final_state["code_reading"],
         )

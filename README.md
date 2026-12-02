@@ -31,7 +31,7 @@ Python 3.14 · uv · pydantic · FastAPI · LangGraph · Amazon Bedrock · Langf
 ```sh
 mise install          # Python, uv and Terraform at the pinned versions
 uv tool install pre-commit
-pre-commit install    # commit-msg hook (commitlint)
+pre-commit install    # hooks: commitlint, ruff, mypy, pytest
 ```
 
 ### Triage an Alert from the CLI
@@ -39,10 +39,13 @@ pre-commit install    # commit-msg hook (commitlint)
 ```sh
 uv sync
 export AWS_REGION=us-east-1                 # plus AWS credentials with Bedrock access
+export GITHUB_TOKEN=github_pat_...          # fine-grained PAT, read access to the Target Repository
 uv run incident-triage triage examples/alert.json   # or `-` to read the Alert from stdin
 ```
 
-The CLI refuses to start when Bedrock credentials or the region are missing. Optional settings:
+The CLI prints the Severity and summary, the candidate files, the files read at the Alert's Ref (at most 8, each capped at 16 KB) and the Target Repository's `AGENTS.md`/`CLAUDE.md`/`GLOSSARY.md` (capped at 4 KB each). Candidates come from in-app stack frames, then from the tree at the Ref searched by Rails naming for constants in the error, and only on the default branch from GitHub code search.
+
+The CLI refuses to start when Bedrock credentials, the region or `GITHUB_TOKEN` are missing. Optional settings:
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -53,9 +56,12 @@ The CLI refuses to start when Bedrock credentials or the region are missing. Opt
 
 ```sh
 uv run pytest          # fast suite, no network
-uv run pytest -m live  # opt-in: calls real Amazon Bedrock
+uv run pytest -m live  # opt-in: calls real Amazon Bedrock and GitHub (needs GITHUB_TOKEN)
 uv run mypy
+uv run ruff check && uv run ruff format --check
 ```
+
+CI (`.github/workflows/ci.yml`) runs the same checks on every pull request and on `master`.
 
 ## Contributing
 

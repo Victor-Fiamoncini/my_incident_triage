@@ -6,6 +6,7 @@ license = "MIT"
 requires-python = ">=3.14"
 dependencies = [
     "boto3>=1.44.17",
+    "httpx>=0.29.0",
     "langchain-aws>=1.10.0",
     "langgraph>=1.2.25",
     "pydantic>=2.14.4",
@@ -22,6 +23,7 @@ build-backend = "uv_build"
 dev = [
     "mypy>=2.4.1",
     "pytest>=9.2.0",
+    "ruff>=0.17.6",
 ]
 
 [tool.pytest.ini_options]
@@ -37,3 +39,9 @@ files = ["src", "tests"]
 [[tool.mypy.overrides]]
 module = ["boto3", "boto3.*", "botocore", "botocore.*"]
 ignore_missing_imports = true
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

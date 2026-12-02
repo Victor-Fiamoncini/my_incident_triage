@@ -8,7 +8,9 @@ from typing import TextIO
 from pydantic import ValidationError
 
 from .alert import Alert
-from .config import ConfigurationError, language_model_from_environment
+from .code_host import CodeHost
+from .code_reading import CodeSnippet
+from .config import ConfigurationError, code_host_from_environment, language_model_from_environment
 from .language_model import LanguageModel
 from .service import IncidentService
 
@@ -20,6 +22,7 @@ def run(
     stdout: TextIO,
     stderr: TextIO,
     language_model: LanguageModel,
+    code_host: CodeHost,
 ) -> int:
     parser = argparse.ArgumentParser(prog="incident-triage")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -37,11 +40,27 @@ def run(
     except ValidationError as error:
         stderr.write(f"Invalid Alert:\n{describe_validation_error(error)}\n")
         return 2
-    result = IncidentService(language_model).triage_alert(alert)
+    result = IncidentService(language_model, code_host).investigate_alert(alert)
     stdout.write(f"Incident: {result.incident_id}\n")
     stdout.write(f"Severity: {result.severity}\n")
     stdout.write(f"Summary: {result.summary}\n")
+    reading = result.code_reading
+    _write_list(stdout, "Candidate files", reading.candidate_files)
+    _write_list(stdout, "Read", [_describe_read(snippet) for snippet in reading.code_snippets])
+    _write_list(stdout, "Repository context", [_describe_read(document) for document in reading.repository_context])
     return 0
+
+
+def _describe_read(snippet: CodeSnippet) -> str:
+    if snippet.truncated_at is None:
+        return snippet.path
+    return f"{snippet.path} (truncated to {snippet.truncated_at} bytes)"
+
+
+def _write_list(stdout: TextIO, title: str, items: list[str]) -> None:
+    stdout.write(f"{title}:\n")
+    for item in items or ["(none)"]:
+        stdout.write(f"  {item}\n")
 
 
 def describe_validation_error(error: ValidationError) -> str:
@@ -57,6 +76,7 @@ def main(argv: list[str] | None = None) -> int:
     """Entry point: wires the real adapters and refuses to start when they are misconfigured."""
     try:
         language_model = language_model_from_environment()
+        code_host = code_host_from_environment()
     except ConfigurationError as error:
         sys.stderr.write(f"Refusing to start: {error}\n")
         return 3
@@ -66,4 +86,5 @@ def main(argv: list[str] | None = None) -> int:
         stdout=sys.stdout,
         stderr=sys.stderr,
         language_model=language_model,
+        code_host=code_host,
     )

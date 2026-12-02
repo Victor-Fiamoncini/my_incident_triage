@@ -5,10 +5,10 @@ by a key allowlist and its remaining values are scrubbed the same way.
 """
 
 import re
-from urllib.parse import unquote
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any, Literal
+from urllib.parse import unquote
 
 from pydantic import BaseModel, ConfigDict
 
@@ -92,7 +92,9 @@ _RULES: list[tuple[re.Pattern[str], Replacement]] = [
     ),
     # AWS secret access keys: 40 base64 characters mixing cases and digits (git SHAs are lowercase hex).
     (
-        re.compile(r"(?<![A-Za-z0-9/+=])(?=[A-Za-z0-9/+=]*[A-Z])(?=[A-Za-z0-9/+=]*[a-z])(?=[A-Za-z0-9/+=]*\d)[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=])"),
+        re.compile(
+            r"(?<![A-Za-z0-9/+=])(?=[A-Za-z0-9/+=]*[A-Z])(?=[A-Za-z0-9/+=]*[a-z])(?=[A-Za-z0-9/+=]*\d)[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=])"
+        ),
         "[REDACTED:aws_secret_key]",
     ),
     # PII.
@@ -188,8 +190,6 @@ def sanitize(alert: Alert) -> SanitizedIncident:
         ],
         occurred_at=alert.occurred_at,
         metadata={
-            key: _scrub_value(value)
-            for key, value in sorted(alert.metadata.items())
-            if key in METADATA_ALLOWLIST
+            key: _scrub_value(value) for key, value in sorted(alert.metadata.items()) if key in METADATA_ALLOWLIST
         },
     )
