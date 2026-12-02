@@ -12,6 +12,7 @@ from .code_host import CodeHost
 from .code_reading import CodeSnippet
 from .config import ConfigurationError, code_host_from_environment, language_model_from_environment
 from .language_model import LanguageModel
+from .proposal import Proposal
 from .service import IncidentService
 
 
@@ -48,7 +49,31 @@ def run(
     _write_list(stdout, "Candidate files", reading.candidate_files)
     _write_list(stdout, "Read", [_describe_read(snippet) for snippet in reading.code_snippets])
     _write_list(stdout, "Repository context", [_describe_read(document) for document in reading.repository_context])
+    _write_proposal(stdout, result.proposal)
     return 0
+
+
+def _write_proposal(stdout: TextIO, proposal: Proposal) -> None:
+    stdout.write(f"Root cause: {proposal.root_cause}\n")
+    stdout.write(f"Confidence: {proposal.confidence_score:.2f}\n")
+    stdout.write(f"Explanation:\n{_indent(proposal.explanation)}")
+    test = proposal.suggested_test
+    if proposal.test_in_patch:
+        stdout.write(f"Suggested test: included in the patch as a change to {test.path}\n")
+    else:
+        stdout.write(f"Suggested test ({test.path}):\n{_indent(test.code)}")
+        for problem in proposal.test_problems:
+            stdout.write(f"  kept as text: {problem}\n")
+    if proposal.patch.unified_diff is not None:
+        stdout.write(f"Patch:\n{proposal.patch.unified_diff}")
+    else:
+        stdout.write("Patch: none, the suggested fix cannot be applied\n")
+        for problem in proposal.patch.problems:
+            stdout.write(f"  {problem}\n")
+
+
+def _indent(text: str) -> str:
+    return "".join(f"  {line}\n" for line in text.splitlines())
 
 
 def _describe_read(snippet: CodeSnippet) -> str:

@@ -1,11 +1,11 @@
 from incident_triage.triage import Severity, TriageAssessment
 
 from .conftest import RunCli, sample_alert
-from .fakes import ScriptedLanguageModel
+from .fakes import ScriptedLanguageModel, scripted_model
 
 
 def scripted(severity: Severity = "medium", summary: str = "Profile lookup returns nil.") -> ScriptedLanguageModel:
-    return ScriptedLanguageModel(script={"triage": TriageAssessment(severity=severity, summary=summary)})
+    return scripted_model(TriageAssessment(severity=severity, summary=summary))
 
 
 def test_prints_severity_and_summary_for_an_alert(run_cli: RunCli) -> None:

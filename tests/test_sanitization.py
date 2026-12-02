@@ -5,7 +5,7 @@ import pytest
 from incident_triage.triage import TriageAssessment
 
 from .conftest import RunCli, sample_alert
-from .fakes import ScriptedLanguageModel
+from .fakes import scripted_model
 
 GITHUB_TOKEN = "ghp_aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF3hJ6"
 AWS_KEY = "AKIAIOSFODNN7EXAMPLE"
@@ -60,7 +60,7 @@ def alert_with_planted_secrets() -> dict[str, object]:
 
 
 def test_no_planted_secret_reaches_the_language_model(run_cli: RunCli) -> None:
-    model = ScriptedLanguageModel(script={"triage": TriageAssessment(severity="medium", summary="DB down.")})
+    model = scripted_model(TriageAssessment(severity="medium", summary="DB down."))
 
     code, _, _ = run_cli(alert_with_planted_secrets(), model)
 
@@ -72,7 +72,7 @@ def test_no_planted_secret_reaches_the_language_model(run_cli: RunCli) -> None:
 
 
 def test_the_model_still_sees_the_useful_parts_of_the_error(run_cli: RunCli) -> None:
-    model = ScriptedLanguageModel(script={"triage": TriageAssessment(severity="medium", summary="DB down.")})
+    model = scripted_model(TriageAssessment(severity="medium", summary="DB down."))
 
     run_cli(alert_with_planted_secrets(), model)
 
@@ -84,7 +84,7 @@ def test_the_model_still_sees_the_useful_parts_of_the_error(run_cli: RunCli) -> 
 
 
 def test_metadata_keys_outside_the_allowlist_are_dropped(run_cli: RunCli) -> None:
-    model = ScriptedLanguageModel(script={"triage": TriageAssessment(severity="low", summary="x")})
+    model = scripted_model(TriageAssessment(severity="low", summary="x"))
 
     run_cli(sample_alert(metadata={"route": "/a", "internal_note": "do-not-forward-xyz"}), model)
 
@@ -130,7 +130,7 @@ SECRETS_IN_CONTEXT = [
 
 @pytest.mark.parametrize(("message", "secret"), SECRETS_IN_CONTEXT)
 def test_each_secret_kind_is_masked_in_the_error_message(run_cli: RunCli, message: str, secret: str) -> None:
-    model = ScriptedLanguageModel(script={"triage": TriageAssessment(severity="low", summary="x")})
+    model = scripted_model(TriageAssessment(severity="low", summary="x"))
 
     run_cli(sample_alert(error_message=message), model)
 
@@ -138,7 +138,7 @@ def test_each_secret_kind_is_masked_in_the_error_message(run_cli: RunCli, messag
 
 
 def test_secrets_nested_in_allowlisted_metadata_are_masked(run_cli: RunCli) -> None:
-    model = ScriptedLanguageModel(script={"triage": TriageAssessment(severity="low", summary="x")})
+    model = scripted_model(TriageAssessment(severity="low", summary="x"))
 
     run_cli(
         sample_alert(
@@ -158,7 +158,7 @@ def test_secrets_nested_in_allowlisted_metadata_are_masked(run_cli: RunCli) -> N
 
 
 def test_ordinary_numbers_and_words_survive(run_cli: RunCli) -> None:
-    model = ScriptedLanguageModel(script={"triage": TriageAssessment(severity="low", summary="x")})
+    model = scripted_model(TriageAssessment(severity="low", summary="x"))
 
     run_cli(
         sample_alert(

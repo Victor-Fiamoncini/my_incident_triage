@@ -3,14 +3,14 @@
 from incident_triage.triage import TriageAssessment
 
 from .conftest import RunCli, sample_alert
-from .fakes import InMemoryCodeHost, RecordedRead, ScriptedLanguageModel
+from .fakes import InMemoryCodeHost, RecordedRead, ScriptedLanguageModel, scripted_model
 
 REPOSITORY = "Victor-Fiamoncini/my_linktree"
 DRILL_REF = "drill/nil-profile"
 
 
 def model() -> ScriptedLanguageModel:
-    return ScriptedLanguageModel(script={"triage": TriageAssessment(severity="low", summary="x")})
+    return scripted_model(TriageAssessment(severity="low", summary="x"))
 
 
 def frame(filename: str, in_app: bool = True) -> dict[str, object]:
