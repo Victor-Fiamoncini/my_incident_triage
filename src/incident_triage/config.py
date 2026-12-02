@@ -1,0 +1,41 @@
+"""Configuration read from the environment. Startup fails closed when something required is missing."""
+
+import os
+from collections.abc import Mapping
+
+import boto3
+
+from .bedrock import BedrockLanguageModel
+
+DEFAULT_TRIAGE_MODEL_ID = "global.anthropic.claude-haiku-5-5"
+DEFAULT_MAX_TOKENS_PER_CALL = 1024
+
+
+class ConfigurationError(Exception):
+    """The service cannot start safely with the current configuration."""
+
+
+def language_model_from_environment(environ: Mapping[str, str] | None = None) -> BedrockLanguageModel:
+    """Build the Bedrock `LanguageModel`, refusing when region or credentials are missing."""
+    env = os.environ if environ is None else environ
+    region = env.get("AWS_REGION") or env.get("AWS_DEFAULT_REGION")
+    if not region:
+        raise ConfigurationError("AWS_REGION is not set; cannot reach Amazon Bedrock.")
+
+    has_bedrock_api_key = bool(env.get("AWS_BEARER_TOKEN_BEDROCK"))
+    if not has_bedrock_api_key and boto3.Session(region_name=region).get_credentials() is None:
+        raise ConfigurationError(
+            "Bedrock credentials are missing: configure AWS credentials "
+            "(environment, shared profile or role) or AWS_BEARER_TOKEN_BEDROCK."
+        )
+
+    try:
+        max_tokens = int(env.get("MAX_TOKENS_PER_CALL", DEFAULT_MAX_TOKENS_PER_CALL))
+    except ValueError as error:
+        raise ConfigurationError("MAX_TOKENS_PER_CALL must be an integer.") from error
+
+    return BedrockLanguageModel(
+        region=region,
+        models={"triage": env.get("BEDROCK_TRIAGE_MODEL_ID", DEFAULT_TRIAGE_MODEL_ID)},
+        max_tokens=max_tokens,
+    )

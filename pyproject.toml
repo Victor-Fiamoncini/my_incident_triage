@@ -1,0 +1,39 @@
+[project]
+name = "incident-triage"
+version = "0.1.0"
+description = "Event-driven agent that triages production error Alerts and proposes fixes."
+license = "MIT"
+requires-python = ">=3.14"
+dependencies = [
+    "boto3>=1.44.17",
+    "langchain-aws>=1.10.0",
+    "langgraph>=1.2.25",
+    "pydantic>=2.14.4",
+]
+
+[project.scripts]
+incident-triage = "incident_triage.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not live'"
+markers = ["live: opt-in tests that call real external services"]
+
+[tool.mypy]
+strict = true
+plugins = ["pydantic.mypy"]
+files = ["src", "tests"]
+
+[[tool.mypy.overrides]]
+module = ["boto3", "boto3.*", "botocore", "botocore.*"]
+ignore_missing_imports = true

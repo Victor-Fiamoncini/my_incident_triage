@@ -1,0 +1,17 @@
+{
+  "incident_id": "drill-nil-profile-0001",
+  "source": "custom_webhook",
+  "environment": "production",
+  "service_name": "my_linktree",
+  "repository": "Victor-Fiamoncini/my_linktree",
+  "ref": "drill/nil-profile",
+  "error_type": "NoMethodError",
+  "error_message": "undefined method `display_name' for nil:NilClass",
+  "stack_trace": "app/controllers/profiles_controller.rb:12:in `show'\napp/views/profiles/show.html.erb:3",
+  "frames": [
+    { "filename": "app/controllers/profiles_controller.rb", "function": "show", "lineno": 12, "in_app": true },
+    { "filename": "app/views/profiles/show.html.erb", "function": null, "lineno": 3, "in_app": true }
+  ],
+  "occurred_at": "2026-11-30T12:00:00Z",
+  "metadata": { "route": "/profiles/42", "http_method": "GET", "controller": "ProfilesController" }
+}
