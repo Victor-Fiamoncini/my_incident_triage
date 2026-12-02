@@ -6,6 +6,7 @@ license = "MIT"
 requires-python = ">=3.14"
 dependencies = [
     "boto3>=1.44.17",
+    "httpx>=0.29.0",
     "langchain-aws>=1.10.0",
     "langgraph>=1.2.25",
     "pydantic>=2.14.4",

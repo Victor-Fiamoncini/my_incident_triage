@@ -6,7 +6,10 @@ from typing import Any
 import pytest
 
 from incident_triage import cli
+from incident_triage.code_host import CodeHost
 from incident_triage.language_model import LanguageModel
+
+from .fakes import InMemoryCodeHost
 
 
 def sample_alert(**overrides: Any) -> dict[str, Any]:
@@ -40,12 +43,13 @@ type RunCli = Callable[..., tuple[int, str, str]]
 
 @pytest.fixture
 def run_cli() -> RunCli:
-    """Run the CLI with an Alert on stdin and a given LanguageModel; return (exit code, stdout, stderr)."""
+    """Run the CLI with an Alert on stdin, a LanguageModel and a CodeHost; return (exit code, stdout, stderr)."""
 
     def run(
         alert: dict[str, Any] | str,
         language_model: LanguageModel,
         argv: list[str] | None = None,
+        code_host: CodeHost | None = None,
     ) -> tuple[int, str, str]:
         raw = alert if isinstance(alert, str) else json.dumps(alert)
         stdout, stderr = io.StringIO(), io.StringIO()
@@ -55,6 +59,7 @@ def run_cli() -> RunCli:
             stdout=stdout,
             stderr=stderr,
             language_model=language_model,
+            code_host=code_host if code_host is not None else InMemoryCodeHost(),
         )
         return code, stdout.getvalue(), stderr.getvalue()
 

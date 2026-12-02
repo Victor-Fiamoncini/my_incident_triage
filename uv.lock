@@ -331,6 +331,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "boto3" },
+    { name = "httpx" },
     { name = "langchain-aws" },
     { name = "langgraph" },
     { name = "pydantic" },
@@ -345,6 +346,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "boto3", specifier = ">=1.44.17" },
+    { name = "httpx", specifier = ">=0.29.0" },
     { name = "langchain-aws", specifier = ">=1.10.0" },
     { name = "langgraph", specifier = ">=1.2.25" },
     { name = "pydantic", specifier = ">=2.14.4" },

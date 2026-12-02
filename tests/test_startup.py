@@ -1,4 +1,4 @@
-"""Startup fails closed without Bedrock credentials (secondary seam: the real entry point)."""
+"""Startup fails closed without Bedrock or GitHub credentials (secondary seam: the real entry point)."""
 
 from pathlib import Path
 
@@ -6,7 +6,12 @@ import pytest
 
 from incident_triage import cli
 from incident_triage.bedrock import BedrockLanguageModel
-from incident_triage.config import ConfigurationError, language_model_from_environment
+from incident_triage.config import (
+    ConfigurationError,
+    code_host_from_environment,
+    language_model_from_environment,
+)
+from incident_triage.github import GitHubCodeHost
 
 AWS_ENV_VARS = [
     "AWS_ACCESS_KEY_ID",
@@ -72,3 +77,38 @@ def test_missing_region_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
 
     with pytest.raises(ConfigurationError, match="AWS_REGION"):
         language_model_from_environment()
+
+
+@pytest.fixture
+def bedrock_credentials_only(no_aws_credentials: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAIOSFODNN7EXAMPLE")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY")
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+
+
+@pytest.mark.usefixtures("bedrock_credentials_only")
+def test_cli_refuses_to_start_without_github_credentials(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    alert = tmp_path / "alert.json"
+    alert.write_text("{}")
+
+    code = cli.main(["triage", str(alert)])
+
+    assert code == 3
+    assert "GITHUB_TOKEN" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("bedrock_credentials_only")
+def test_blank_github_token_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "   ")
+
+    with pytest.raises(ConfigurationError, match="GITHUB_TOKEN"):
+        code_host_from_environment()
+
+
+@pytest.mark.usefixtures("bedrock_credentials_only")
+def test_code_host_is_built_when_a_github_token_is_present(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "github_pat_example")
+
+    assert isinstance(code_host_from_environment(), GitHubCodeHost)

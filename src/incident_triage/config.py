@@ -6,6 +6,7 @@ from collections.abc import Mapping
 import boto3
 
 from .bedrock import BedrockLanguageModel
+from .github import GitHubCodeHost
 
 DEFAULT_TRIAGE_MODEL_ID = "global.anthropic.claude-haiku-5-5"
 DEFAULT_MAX_TOKENS_PER_CALL = 1024
@@ -39,3 +40,14 @@ def language_model_from_environment(environ: Mapping[str, str] | None = None) ->
         models={"triage": env.get("BEDROCK_TRIAGE_MODEL_ID", DEFAULT_TRIAGE_MODEL_ID)},
         max_tokens=max_tokens,
     )
+
+
+def code_host_from_environment(environ: Mapping[str, str] | None = None) -> GitHubCodeHost:
+    """Build the GitHub `CodeHost`, refusing when the fine-grained PAT is missing."""
+    env = os.environ if environ is None else environ
+    token = env.get("GITHUB_TOKEN", "").strip()
+    if not token:
+        raise ConfigurationError(
+            "GITHUB_TOKEN is not set; a fine-grained PAT scoped to the Target Repository is required."
+        )
+    return GitHubCodeHost(token=token)
