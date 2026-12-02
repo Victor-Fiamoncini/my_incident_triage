@@ -1,0 +1,3 @@
+# The primary Alert source is a Rails error subscriber, not the Sentry webhook
+
+The Target Repository (`my_linktree`) already uses Sentry, but the free (Developer) plan does not offer integrations/alert webhooks. The real Alert source is therefore a `Rails.error.subscribe` in the app itself that sends the error to the `custom_webhook` endpoint with an HMAC signature; the `sentry` adapter exists and is tested against fixtures of the documented payload (`Sentry-Hook-Signature`, HMAC-SHA256 of the raw body), ready to be switched on with a paid plan or trial. The constraint is cost, not technical: the project's goal is to run on free tooling.
