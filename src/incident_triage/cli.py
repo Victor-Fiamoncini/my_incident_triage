@@ -10,11 +10,17 @@ from pydantic import ValidationError
 from .alert import Alert
 from .code_host import CodeHost
 from .code_reading import CodeSnippet
-from .config import ConfigurationError, code_host_from_environment, language_model_from_environment
+from .config import (
+    ConfigurationError,
+    code_host_from_environment,
+    language_model_from_environment,
+    target_repositories_from_environment,
+)
 from .diagnose import ProposedFix
 from .language_model import LanguageModel
 from .proposal import Action, Proposal
-from .service import IncidentService
+from .service import IncidentService, NotATargetRepository
+from .target_repositories import TargetRepositories
 
 
 def run(
@@ -25,6 +31,7 @@ def run(
     stderr: TextIO,
     language_model: LanguageModel,
     code_host: CodeHost,
+    target_repositories: TargetRepositories,
 ) -> int:
     parser = argparse.ArgumentParser(prog="incident-triage")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -42,7 +49,11 @@ def run(
     except ValidationError as error:
         stderr.write(f"Invalid Alert:\n{describe_validation_error(error)}\n")
         return 2
-    result = IncidentService(language_model, code_host).investigate_alert(alert)
+    try:
+        result = IncidentService(language_model, code_host, target_repositories).investigate_alert(alert)
+    except NotATargetRepository as error:
+        stderr.write(f"Refused: {error}\n")
+        return 2
     stdout.write(f"Incident: {result.incident_id}\n")
     stdout.write(f"Severity: {result.severity}\n")
     stdout.write(f"Summary: {result.summary}\n")
@@ -118,6 +129,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         language_model = language_model_from_environment()
         code_host = code_host_from_environment()
+        target_repositories = target_repositories_from_environment()
     except ConfigurationError as error:
         sys.stderr.write(f"Refusing to start: {error}\n")
         return 3
@@ -128,4 +140,5 @@ def main(argv: list[str] | None = None) -> int:
         stderr=sys.stderr,
         language_model=language_model,
         code_host=code_host,
+        target_repositories=target_repositories,
     )
