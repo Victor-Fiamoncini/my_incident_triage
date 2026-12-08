@@ -7,6 +7,7 @@ import boto3
 
 from .bedrock import BedrockLanguageModel
 from .github import GitHubCodeHost
+from .target_repositories import TargetRepositories
 
 DEFAULT_TRIAGE_MODEL_ID = "global.anthropic.claude-haiku-5-5"
 DEFAULT_DIAGNOSIS_MODEL_ID = "global.anthropic.claude-sonnet-5-5"
@@ -60,10 +61,10 @@ def code_host_from_environment(environ: Mapping[str, str] | None = None) -> GitH
     return GitHubCodeHost(token=token)
 
 
-def allowed_repositories_from_environment(environ: Mapping[str, str] | None = None) -> list[str]:
+def target_repositories_from_environment(environ: Mapping[str, str] | None = None) -> TargetRepositories:
     """Read the Target Repositories (`owner/name`, comma-separated) from `ALLOWED_REPOSITORIES`; refuse none."""
     env = os.environ if environ is None else environ
-    repositories = [entry.strip() for entry in env.get("ALLOWED_REPOSITORIES", "").split(",") if entry.strip()]
+    repositories = TargetRepositories(env.get("ALLOWED_REPOSITORIES", "").split(","))
     if not repositories:
         raise ConfigurationError("ALLOWED_REPOSITORIES is not set; name at least one Target Repository as owner/name.")
     return repositories

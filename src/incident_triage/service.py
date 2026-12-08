@@ -1,7 +1,5 @@
 """`IncidentService`: the application core every edge (CLI, HTTP, AWS handlers) drives."""
 
-from collections.abc import Collection
-
 from pydantic import BaseModel, ConfigDict
 
 from .alert import Alert
@@ -10,6 +8,7 @@ from .code_reading import CodeReading
 from .investigation import build_investigation_graph
 from .language_model import LanguageModel
 from .proposal import Proposal
+from .target_repositories import TargetRepositories
 from .triage import Severity
 
 
@@ -31,15 +30,14 @@ class NotATargetRepository(Exception):
 
 class IncidentService:
     def __init__(
-        self, language_model: LanguageModel, code_host: CodeHost, allowed_repositories: Collection[str]
+        self, language_model: LanguageModel, code_host: CodeHost, target_repositories: TargetRepositories
     ) -> None:
         self._graph = build_investigation_graph(language_model, code_host)
-        # GitHub treats owner and repository names case-insensitively.
-        self._allowed_repositories = {repository.casefold() for repository in allowed_repositories}
+        self._target_repositories = target_repositories
 
     def investigate_alert(self, alert: Alert) -> InvestigationResult:
         """Investigate an Alert for a Target Repository; refuse any other repository before looking anything up."""
-        if alert.repository.casefold() not in self._allowed_repositories:
+        if alert.repository not in self._target_repositories:
             raise NotATargetRepository("The Alert's repository is not a Target Repository.")
         final_state = self._graph.invoke({"alert": alert})
         return InvestigationResult(

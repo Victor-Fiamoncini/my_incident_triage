@@ -8,9 +8,9 @@ from incident_triage import api, cli
 from incident_triage.bedrock import BedrockLanguageModel
 from incident_triage.config import (
     ConfigurationError,
-    allowed_repositories_from_environment,
     code_host_from_environment,
     language_model_from_environment,
+    target_repositories_from_environment,
 )
 from incident_triage.github import GitHubCodeHost
 
@@ -164,7 +164,11 @@ def test_http_api_refuses_to_start_without_allowed_repositories(monkeypatch: pyt
 def test_allowed_repositories_are_a_comma_separated_list(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ALLOWED_REPOSITORIES", "Victor-Fiamoncini/my_linktree, Victor-Fiamoncini/other_app")
 
-    assert allowed_repositories_from_environment() == ["Victor-Fiamoncini/my_linktree", "Victor-Fiamoncini/other_app"]
+    target_repositories = target_repositories_from_environment()
+
+    assert "Victor-Fiamoncini/my_linktree" in target_repositories
+    assert "Victor-Fiamoncini/other_app" in target_repositories
+    assert "Victor-Fiamoncini/my_linktree, Victor-Fiamoncini/other_app" not in target_repositories
 
 
 @pytest.mark.usefixtures("credentials_without_allowlist")

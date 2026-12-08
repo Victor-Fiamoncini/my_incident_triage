@@ -3,7 +3,7 @@
 Serve it with `uvicorn --factory incident_triage.api:app_from_environment` (binds to 127.0.0.1 by default).
 """
 
-from collections.abc import Collection, Sequence
+from collections.abc import Sequence
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request, status
@@ -12,18 +12,19 @@ from fastapi.responses import JSONResponse
 
 from .alert import Alert
 from .code_host import CodeHost
-from .config import allowed_repositories_from_environment, code_host_from_environment, language_model_from_environment
+from .config import code_host_from_environment, language_model_from_environment, target_repositories_from_environment
 from .language_model import LanguageModel
 from .service import IncidentService, InvestigationResult, NotATargetRepository
+from .target_repositories import TargetRepositories
 
 
 def create_app(
     *,
     language_model: LanguageModel,
     code_host: CodeHost,
-    allowed_repositories: Collection[str],
+    target_repositories: TargetRepositories,
 ) -> FastAPI:
-    service = IncidentService(language_model, code_host, allowed_repositories)
+    service = IncidentService(language_model, code_host, target_repositories)
     app = FastAPI(title="Incident Triage")
 
     @app.exception_handler(RequestValidationError)
@@ -49,7 +50,7 @@ def app_from_environment() -> FastAPI:
     return create_app(
         language_model=language_model_from_environment(),
         code_host=code_host_from_environment(),
-        allowed_repositories=allowed_repositories_from_environment(),
+        target_repositories=target_repositories_from_environment(),
     )
 
 
