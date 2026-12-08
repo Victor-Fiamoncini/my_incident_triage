@@ -45,12 +45,15 @@ uv run incident-triage triage examples/alert.json   # or `-` to read the Alert f
 
 The CLI prints the Severity and summary, the candidate files, the files read at the Alert's Ref (at most 8, each capped at 16 KB) and the Target Repository's `AGENTS.md`/`CLAUDE.md`/`GLOSSARY.md` (capped at 4 KB each). Candidates come from in-app stack frames, then from the tree at the Ref searched by Rails naming for constants in the error, and only on the default branch from GitHub code search.
 
+It then prints the Proposal: root cause, confidence (0.0–1.0), explanation, the suggested test and the patch. The model proposes the fix as replacement blocks (path, exact original snippet, new snippet); the service accepts a block only if its original snippet occurs exactly once in the file as read (whole files only) and generates the unified diff itself. If any block cannot be applied, the Proposal carries no patch and the CLI lists why. When the suggested test's spec file was read, the test is part of the patch as a change to that file; otherwise, or when its change cannot be applied (the fix's patch is kept), it is printed as text. Nothing is written to GitHub.
+
 The CLI refuses to start when Bedrock credentials, the region or `GITHUB_TOKEN` are missing. Optional settings:
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `BEDROCK_TRIAGE_MODEL_ID` | `global.anthropic.claude-haiku-5-5` | Model used by the `triage` node |
-| `MAX_TOKENS_PER_CALL` | `1024` | Output cap per model call |
+| `BEDROCK_DIAGNOSIS_MODEL_ID` | `global.anthropic.claude-sonnet-5-5` | Model used by the `diagnose_and_propose` node |
+| `MAX_TOKENS_PER_CALL` | `4096` | Output cap per model call |
 
 ### Tests
 

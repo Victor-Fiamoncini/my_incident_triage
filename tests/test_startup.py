@@ -67,6 +67,18 @@ def test_language_model_is_built_when_credentials_are_present(monkeypatch: pytes
 
 
 @pytest.mark.usefixtures("no_aws_credentials")
+def test_diagnose_and_propose_uses_its_own_mid_size_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAIOSFODNN7EXAMPLE")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY")
+
+    assert language_model_from_environment().model_for("diagnose_and_propose") == "global.anthropic.claude-sonnet-5-5"
+
+    monkeypatch.setenv("BEDROCK_DIAGNOSIS_MODEL_ID", "global.anthropic.claude-opus-5-5")
+
+    assert language_model_from_environment().model_for("diagnose_and_propose") == "global.anthropic.claude-opus-5-5"
+
+
+@pytest.mark.usefixtures("no_aws_credentials")
 def test_missing_region_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAIOSFODNN7EXAMPLE")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY")

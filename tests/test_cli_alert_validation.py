@@ -4,11 +4,11 @@ from pathlib import Path
 from incident_triage.triage import TriageAssessment
 
 from .conftest import RunCli, sample_alert
-from .fakes import ScriptedLanguageModel
+from .fakes import ScriptedLanguageModel, scripted_model
 
 
 def model() -> ScriptedLanguageModel:
-    return ScriptedLanguageModel(script={"triage": TriageAssessment(severity="low", summary="x")})
+    return scripted_model(TriageAssessment(severity="low", summary="x"))
 
 
 def test_alert_without_ref_is_refused_before_any_model_call(run_cli: RunCli) -> None:
