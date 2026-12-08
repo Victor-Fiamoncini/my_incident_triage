@@ -7,6 +7,8 @@ import boto3
 
 from .bedrock import BedrockLanguageModel
 from .github import GitHubCodeHost
+from .orchestrator import TIMEOUT_SECONDS
+from .sqlite_incident_store import SqliteIncidentStore
 from .target_repositories import TargetRepositories
 
 DEFAULT_TRIAGE_MODEL_ID = "global.anthropic.claude-haiku-5-5"
@@ -14,6 +16,7 @@ DEFAULT_DIAGNOSIS_MODEL_ID = "global.anthropic.claude-sonnet-5-5"
 DEFAULT_CRITIC_MODEL_ID = "global.anthropic.claude-haiku-5-5"
 # Room for a Proposal with its replacement blocks and suggested test.
 DEFAULT_MAX_TOKENS_PER_CALL = 4096
+DEFAULT_INCIDENT_DATABASE = "incidents.sqlite3"
 
 
 class ConfigurationError(Exception):
@@ -38,6 +41,8 @@ def language_model_from_environment(environ: Mapping[str, str] | None = None) ->
         max_tokens = int(env.get("MAX_TOKENS_PER_CALL", DEFAULT_MAX_TOKENS_PER_CALL))
     except ValueError as error:
         raise ConfigurationError("MAX_TOKENS_PER_CALL must be an integer.") from error
+    if max_tokens < 1:
+        raise ConfigurationError("MAX_TOKENS_PER_CALL must be a positive integer.")
 
     return BedrockLanguageModel(
         region=region,
@@ -68,3 +73,30 @@ def target_repositories_from_environment(environ: Mapping[str, str] | None = Non
     if not repositories:
         raise ConfigurationError("ALLOWED_REPOSITORIES is not set; name at least one Target Repository as owner/name.")
     return repositories
+
+
+def webhook_secret_from_environment(environ: Mapping[str, str] | None = None) -> str:
+    """The HMAC secret `custom_webhook` Alerts are signed with; refuse to accept unsigned intake without one."""
+    env = os.environ if environ is None else environ
+    secret = env.get("CUSTOM_WEBHOOK_SECRET", "").strip()
+    if not secret:
+        raise ConfigurationError("CUSTOM_WEBHOOK_SECRET is not set; custom_webhook Alerts cannot be verified.")
+    return secret
+
+
+def incident_store_from_environment(environ: Mapping[str, str] | None = None) -> SqliteIncidentStore:
+    """The SQLite `IncidentStore` at `INCIDENT_DATABASE` (default `incidents.sqlite3` in the working directory)."""
+    env = os.environ if environ is None else environ
+    return SqliteIncidentStore(env.get("INCIDENT_DATABASE", "").strip() or DEFAULT_INCIDENT_DATABASE)
+
+
+def timeout_seconds_from_environment(environ: Mapping[str, str] | None = None) -> float:
+    """How long an Investigation may run, from `TIMEOUT_SECONDS` (default 300)."""
+    env = os.environ if environ is None else environ
+    try:
+        timeout = float(env.get("TIMEOUT_SECONDS", TIMEOUT_SECONDS))
+    except ValueError as error:
+        raise ConfigurationError("TIMEOUT_SECONDS must be a number.") from error
+    if timeout <= 0:
+        raise ConfigurationError("TIMEOUT_SECONDS must be positive.")
+    return timeout

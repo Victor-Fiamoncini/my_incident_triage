@@ -1,4 +1,5 @@
-"""The Investigation graph: `sanitize` (pure code) -> `triage` (language model) -> `investigate_codebase` (reads
+"""The Investigation graph, run on a Sanitized Incident (the core sanitizes every Alert before anything else sees
+it): `triage` (language model) -> `investigate_codebase` (reads
 code at the Ref) -> `diagnose_and_propose` (language model, then the patch builder) -> `critic_review` (language
 model, after a deterministic secret check), which sends the work back to `investigate_codebase` or
 `diagnose_and_propose` until it approves or `MAX_ITERATIONS` reviews are done -> `finalise_proposal` (pure code)."""
@@ -8,21 +9,19 @@ from typing import Literal, TypedDict
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
-from .alert import Alert
 from .code_host import CodeHost
 from .code_reading import CodeReading, read_code
 from .critic import CriticReview, critic_review
 from .diagnose import ProposedFix, diagnose_and_propose
 from .language_model import LanguageModel
 from .proposal import Proposal, finalise_proposal
-from .sanitizer import SanitizedIncident, sanitize
+from .sanitizer import SanitizedIncident
 from .triage import Severity, triage
 
 MAX_ITERATIONS = 2
 
 
 class InvestigationState(TypedDict, total=False):
-    alert: Alert
     incident: SanitizedIncident
     severity: Severity
     summary: str
@@ -37,9 +36,6 @@ def build_investigation_graph(
     language_model: LanguageModel,
     code_host: CodeHost,
 ) -> CompiledStateGraph[InvestigationState, None, InvestigationState, InvestigationState]:
-    def sanitize_node(state: InvestigationState) -> InvestigationState:
-        return {"incident": sanitize(state["alert"]), "iteration_count": 0}
-
     def triage_node(state: InvestigationState) -> InvestigationState:
         assessment = triage(state["incident"], language_model)
         return {"severity": assessment.severity, "summary": assessment.summary}
@@ -80,14 +76,12 @@ def build_investigation_graph(
         return "investigate_codebase" if review.next == "investigate" else "diagnose_and_propose"
 
     graph = StateGraph(InvestigationState)
-    graph.add_node("sanitize", sanitize_node)
     graph.add_node("triage", triage_node)
     graph.add_node("investigate_codebase", investigate_codebase_node)
     graph.add_node("diagnose_and_propose", diagnose_and_propose_node)
     graph.add_node("critic_review", critic_review_node)
     graph.add_node("finalise_proposal", finalise_proposal_node)
-    graph.add_edge(START, "sanitize")
-    graph.add_edge("sanitize", "triage")
+    graph.add_edge(START, "triage")
     graph.add_edge("triage", "investigate_codebase")
     graph.add_edge("investigate_codebase", "diagnose_and_propose")
     graph.add_edge("diagnose_and_propose", "critic_review")

@@ -59,14 +59,37 @@ The CLI and the HTTP API refuse to start when Bedrock credentials, the region, `
 | `BEDROCK_TRIAGE_MODEL_ID` | `global.anthropic.claude-haiku-5-5` | Model used by the `triage` node |
 | `BEDROCK_DIAGNOSIS_MODEL_ID` | `global.anthropic.claude-sonnet-5-5` | Model used by the `diagnose_and_propose` node |
 | `BEDROCK_CRITIC_MODEL_ID` | `global.anthropic.claude-haiku-5-5` | Model used by the `critic_review` node |
-| `MAX_TOKENS_PER_CALL` | `4096` | Output cap per model call |
+| `MAX_TOKENS_PER_CALL` | `4096` | Output cap applied to every model call |
 
-### Investigate an Alert over HTTP
+### Receive Alerts over HTTP
 
-With the same environment as the CLI, serve the local, synchronous Investigation endpoint and post a canonical Alert to it:
+The HTTP API needs the CLI's environment plus the secret `custom_webhook` Alerts are signed with. It refuses to start without it:
 
 ```sh
+export CUSTOM_WEBHOOK_SECRET=...            # shared with the Rails error subscriber
 uv run uvicorn --factory incident_triage.api:app_from_environment   # listens on 127.0.0.1:8000
+```
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `INCIDENT_DATABASE` | `incidents.sqlite3` | SQLite file where Incidents are kept |
+| `TIMEOUT_SECONDS` | `300` | How long an Investigation may run before its Incident is `failed` |
+
+`POST /alerts/custom_webhook` takes a canonical Alert signed with an `X-Signature-256: sha256=<hex>` header, where `<hex>` is the HMAC-SHA256 of the raw body under `CUSTOM_WEBHOOK_SECRET`:
+
+```sh
+signature=$(openssl dgst -sha256 -hmac "$CUSTOM_WEBHOOK_SECRET" -hex < examples/alert.json | sed 's/^.* //')
+curl -s -X POST localhost:8000/alerts/custom_webhook -H 'Content-Type: application/json' \
+  -H "X-Signature-256: sha256=$signature" --data-binary @examples/alert.json
+```
+
+It answers `202` with `{"incident_id", "status", "duplicate"}` and does not wait for the Investigation. The Alert becomes an Incident, stored with its sanitized fields only, whose Investigation runs in the background. Its Incident Status goes from `received` to `investigating`, then to `awaiting_decision` with the Proposal. If the Investigation raises, or runs longer than `TIMEOUT_SECONDS`, it goes to `failed` with a reason instead. A timed-out Investigation cannot be stopped locally: its thread runs to the end and its result is discarded. Follow it with `GET /incidents/<incident_id>`. A redelivered Alert (an `incident_id` already known) is acknowledged with `"duplicate": true` and the Incident's current status, and starts no second Investigation. A missing or wrong signature gets `401`, a repository outside `ALLOWED_REPOSITORIES` gets `403`, and a malformed Alert gets `422`. In all three cases nothing is stored.
+
+### Investigate an Alert synchronously over HTTP
+
+With the same environment, the local Slice 1 endpoint runs a whole Investigation within the request:
+
+```sh
 curl -s -X POST localhost:8000/investigations -H 'Content-Type: application/json' -d @examples/alert.json
 ```
 
