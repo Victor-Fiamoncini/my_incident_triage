@@ -79,6 +79,18 @@ def test_diagnose_and_propose_uses_its_own_mid_size_model(monkeypatch: pytest.Mo
 
 
 @pytest.mark.usefixtures("no_aws_credentials")
+def test_critic_review_uses_its_own_small_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAIOSFODNN7EXAMPLE")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY")
+
+    assert language_model_from_environment().model_for("critic_review") == "global.anthropic.claude-haiku-5-5"
+
+    monkeypatch.setenv("BEDROCK_CRITIC_MODEL_ID", "global.anthropic.claude-sonnet-5-5")
+
+    assert language_model_from_environment().model_for("critic_review") == "global.anthropic.claude-sonnet-5-5"
+
+
+@pytest.mark.usefixtures("no_aws_credentials")
 def test_missing_region_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAIOSFODNN7EXAMPLE")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY")

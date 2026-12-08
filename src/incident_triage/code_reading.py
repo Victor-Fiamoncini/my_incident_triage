@@ -1,7 +1,7 @@
 """The `investigate_codebase` node: choose candidate files and read them at the Ref, within budgets."""
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 
 from pydantic import BaseModel, ConfigDict
 
@@ -41,11 +41,20 @@ _CONSTANT = re.compile(r"\b[A-Z][A-Za-z0-9]*(?:::[A-Z][A-Za-z0-9]*)*")
 _QUOTED_METHOD = re.compile(r"[`']([a-z_][A-Za-z0-9_]*[?!=]?)'")
 
 
-def read_code(incident: SanitizedIncident, code_host: CodeHost) -> CodeReading:
+def read_code(incident: SanitizedIncident, code_host: CodeHost, requested_files: Sequence[str] = ()) -> CodeReading:
+    """Read the candidate files at the Ref; `requested_files` (paths the Critic asked for) come right after the
+    stack trace's files, and only those in the tree at the Ref are read."""
     tree = code_host.get_tree(incident.repository, incident.ref)
-    candidates = _unique([*_frame_files(incident, set(tree)), *_files_named_after_symbols(incident, tree)])
+    tree_paths = set(tree)
+    candidates = _unique(
+        [
+            *_frame_files(incident, tree_paths),
+            *(path for path in requested_files if path in tree_paths),
+            *_files_named_after_symbols(incident, tree),
+        ]
+    )
     if len(candidates) < MAX_FILES_READ and incident.ref == code_host.get_default_branch(incident.repository):
-        candidates = _unique([*candidates, *_files_found_by_code_search(incident, code_host, set(tree))])
+        candidates = _unique([*candidates, *_files_found_by_code_search(incident, code_host, tree_paths)])
     return CodeReading(
         candidate_files=candidates,
         code_snippets=_read(incident, code_host, candidates[:MAX_FILES_READ], MAX_FILE_BYTES),
@@ -152,3 +161,15 @@ def _singularize(path: str) -> str:
 
 def _unique(paths: Iterable[str]) -> list[str]:
     return list(dict.fromkeys(paths))
+
+
+def code_reading_sections(code_reading: CodeReading) -> list[str]:
+    """The repository context documents and the files read, as prompt sections."""
+    documents = [_file_section("Repository context document", doc) for doc in code_reading.repository_context]
+    return documents + [_file_section("File", snippet) for snippet in code_reading.code_snippets]
+
+
+def _file_section(kind: str, snippet: CodeSnippet) -> str:
+    cut = "" if snippet.truncated_at is None else f" (truncated to {snippet.truncated_at} bytes)"
+    content = snippet.content if snippet.content.endswith("\n") else f"{snippet.content}\n"
+    return f"{kind} {snippet.path}{cut}:\n<<<\n{content}>>>"

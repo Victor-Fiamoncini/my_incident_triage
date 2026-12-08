@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from incident_triage.diagnose import ProposalAnswer, SuggestedTest
 from incident_triage.patch import Replacement
-from incident_triage.proposal import ProposalAnswer, SuggestedTest
 
 from .conftest import RunCli, sample_alert
 from .fakes import InMemoryCodeHost, scripted_model

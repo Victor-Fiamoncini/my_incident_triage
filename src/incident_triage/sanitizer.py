@@ -130,6 +130,12 @@ def scrub(text: str) -> str:
     return text
 
 
+def contains_secret(text: str) -> bool:
+    """Whether any rule of `scrub` would mask something in `text`. Text already masked does not count."""
+    decoded = unquote(text)
+    return any(pattern.sub(replacement, decoded) != decoded for pattern, replacement in _RULES)
+
+
 def _scrub_value(value: Any) -> Any:
     """Scrub a metadata value, masking whole values held under keys that name a secret."""
     if isinstance(value, dict):
@@ -165,6 +171,11 @@ class SanitizedIncident(BaseModel):
     frames: list[Frame]
     occurred_at: datetime
     metadata: dict[str, Any]
+
+
+def incident_section(incident: SanitizedIncident) -> str:
+    """The Sanitized Incident as a model prompt section."""
+    return f"Incident:\n{incident.model_dump_json(indent=2)}"
 
 
 def sanitize(alert: Alert) -> SanitizedIncident:
