@@ -1,6 +1,7 @@
 """Test doubles for the application's ports."""
 
 import threading
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
@@ -59,6 +60,18 @@ class HeldLanguageModel:
 
     def release(self) -> None:
         self._released.set()
+
+
+@dataclass
+class SlowLanguageModel:
+    """Wraps a `LanguageModel` and takes `seconds` to answer each call."""
+
+    inner: LanguageModel
+    seconds: float
+
+    def generate[T: BaseModel](self, *, task: str, system: str, prompt: str, output: type[T]) -> T:
+        time.sleep(self.seconds)
+        return self.inner.generate(task=task, system=system, prompt=prompt, output=output)
 
 
 class ModelUnavailable(Exception):

@@ -74,6 +74,7 @@ uv run uvicorn --factory incident_triage.api:app_from_environment   # listens on
 |---|---|---|
 | `INCIDENT_DATABASE` | `incidents.sqlite3` | SQLite file where Incidents are kept |
 | `TIMEOUT_SECONDS` | `300` | How long an Investigation may run before its Incident is `failed` |
+| `MAX_CONCURRENT_INVESTIGATIONS` | `2` | Investigations run at once; later Incidents wait as `received`, and their timeout starts with their turn |
 
 `POST /alerts/custom_webhook` takes a canonical Alert signed with an `X-Signature-256: sha256=<hex>` header, where `<hex>` is the HMAC-SHA256 of the raw body under `CUSTOM_WEBHOOK_SECRET`:
 

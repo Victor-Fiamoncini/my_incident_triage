@@ -9,7 +9,7 @@ from incident_triage.incident_store import IncidentStore
 
 from .conftest import deliver, sample_alert, serve, sign, wait_for_status
 from .drill import alert, answer, host
-from .fakes import FailingLanguageModel, HeldLanguageModel, StoreFailingOn, scripted_model
+from .fakes import FailingLanguageModel, HeldLanguageModel, SlowLanguageModel, StoreFailingOn, scripted_model
 
 
 def test_signed_alert_is_accepted_and_investigated_in_the_background(tmp_path: Path) -> None:
@@ -227,3 +227,30 @@ def test_signature_matches_a_worked_example(tmp_path: Path) -> None:
 
     assert accepted.status_code == 422  # signature accepted; the body is then refused as an incomplete Alert
     assert refused.status_code == 401
+
+
+def test_alerts_beyond_the_concurrency_limit_wait_their_turn_as_received(tmp_path: Path) -> None:
+    model = HeldLanguageModel(scripted_model(proposal=answer()))
+
+    with serve(tmp_path / "incidents.sqlite3", model, host(), max_concurrent_investigations=1) as client:
+        deliver(client, alert() | {"incident_id": "inc-001"})
+        deliver(client, alert() | {"incident_id": "inc-002"})
+        wait_for_status(client, "inc-001", "investigating")
+        assert client.get("/incidents/inc-002").json()["status"] == "received"
+        model.release()
+        wait_for_status(client, "inc-001", "awaiting_decision")
+        wait_for_status(client, "inc-002", "awaiting_decision")
+
+
+def test_time_waiting_for_a_turn_does_not_count_towards_the_timeout(tmp_path: Path) -> None:
+    # Each Investigation takes about 0.09 s (three model calls); the sixth waits about 0.45 s for its turn.
+    model = SlowLanguageModel(scripted_model(proposal=answer()), seconds=0.03)
+    incident_ids = [f"inc-{number:03}" for number in range(1, 7)]
+
+    with serve(
+        tmp_path / "incidents.sqlite3", model, host(), timeout_seconds=0.3, max_concurrent_investigations=1
+    ) as client:
+        for incident_id in incident_ids:
+            deliver(client, alert() | {"incident_id": incident_id})
+        for incident_id in incident_ids:
+            wait_for_status(client, incident_id, "awaiting_decision")

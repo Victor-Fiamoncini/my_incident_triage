@@ -20,6 +20,7 @@ from .config import (
     code_host_from_environment,
     incident_store_from_environment,
     language_model_from_environment,
+    max_concurrent_investigations_from_environment,
     target_repositories_from_environment,
     timeout_seconds_from_environment,
     webhook_secret_from_environment,
@@ -28,7 +29,7 @@ from .custom_webhook import InvalidSignature, parse_alert, verify_signature
 from .incident import Incident
 from .incident_store import IncidentStore
 from .language_model import LanguageModel
-from .orchestrator import TIMEOUT_SECONDS, LocalOrchestrator
+from .orchestrator import MAX_CONCURRENT_INVESTIGATIONS, TIMEOUT_SECONDS, LocalOrchestrator
 from .service import IncidentService, InvestigationResult, NotATargetRepository, Receipt
 from .target_repositories import TargetRepositories
 
@@ -41,11 +42,13 @@ def create_app(
     incident_store: IncidentStore,
     webhook_secret: str,
     timeout_seconds: float = TIMEOUT_SECONDS,
+    max_concurrent_investigations: int = MAX_CONCURRENT_INVESTIGATIONS,
 ) -> FastAPI:
     orchestrator = LocalOrchestrator(
         investigate=lambda incident_id: service.run_investigation(incident_id),
         time_out=lambda incident_id: service.time_out_investigation(incident_id, timeout_seconds),
         timeout_seconds=timeout_seconds,
+        max_concurrent=max_concurrent_investigations,
     )
     service = IncidentService(
         language_model,
@@ -115,6 +118,7 @@ def app_from_environment() -> FastAPI:
     target_repositories = target_repositories_from_environment()
     webhook_secret = webhook_secret_from_environment()
     timeout_seconds = timeout_seconds_from_environment()
+    max_concurrent_investigations = max_concurrent_investigations_from_environment()
     # Last: opening the store creates its file, which a refused start should not leave behind.
     return create_app(
         language_model=language_model,
@@ -123,6 +127,7 @@ def app_from_environment() -> FastAPI:
         incident_store=incident_store_from_environment(),
         webhook_secret=webhook_secret,
         timeout_seconds=timeout_seconds,
+        max_concurrent_investigations=max_concurrent_investigations,
     )
 
 

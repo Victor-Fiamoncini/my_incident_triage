@@ -115,6 +115,7 @@ def serve(
     code_host: CodeHost | None = None,
     timeout_seconds: float = 300,
     wrap_store: Callable[[IncidentStore], IncidentStore] | None = None,
+    max_concurrent_investigations: int = 2,
 ) -> Iterator[TestClient]:
     """Serve the HTTP API on the real SQLite store at `database`; leaving waits for background Investigations."""
     store: IncidentStore = SqliteIncidentStore(database)
@@ -125,6 +126,7 @@ def serve(
         incident_store=wrap_store(store) if wrap_store is not None else store,
         webhook_secret=WEBHOOK_SECRET,
         timeout_seconds=timeout_seconds,
+        max_concurrent_investigations=max_concurrent_investigations,
     )
     with TestClient(app) as client:
         yield client

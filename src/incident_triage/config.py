@@ -7,7 +7,7 @@ import boto3
 
 from .bedrock import BedrockLanguageModel
 from .github import GitHubCodeHost
-from .orchestrator import TIMEOUT_SECONDS
+from .orchestrator import MAX_CONCURRENT_INVESTIGATIONS, TIMEOUT_SECONDS
 from .sqlite_incident_store import SqliteIncidentStore
 from .target_repositories import TargetRepositories
 
@@ -100,3 +100,15 @@ def timeout_seconds_from_environment(environ: Mapping[str, str] | None = None) -
     if timeout <= 0:
         raise ConfigurationError("TIMEOUT_SECONDS must be positive.")
     return timeout
+
+
+def max_concurrent_investigations_from_environment(environ: Mapping[str, str] | None = None) -> int:
+    """How many Investigations may run at once, from `MAX_CONCURRENT_INVESTIGATIONS` (default 2)."""
+    env = os.environ if environ is None else environ
+    try:
+        limit = int(env.get("MAX_CONCURRENT_INVESTIGATIONS", MAX_CONCURRENT_INVESTIGATIONS))
+    except ValueError as error:
+        raise ConfigurationError("MAX_CONCURRENT_INVESTIGATIONS must be an integer.") from error
+    if limit < 1:
+        raise ConfigurationError("MAX_CONCURRENT_INVESTIGATIONS must be at least 1.")
+    return limit

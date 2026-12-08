@@ -207,6 +207,16 @@ def test_timeout_must_be_a_positive_number_of_seconds(monkeypatch: pytest.Monkey
         api.app_from_environment()
 
 
+@pytest.mark.usefixtures("credentials_without_webhook_secret")
+@pytest.mark.parametrize("value", ["0", "many"])
+def test_concurrency_limit_must_be_a_positive_integer(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv("CUSTOM_WEBHOOK_SECRET", "webhook-secret")
+    monkeypatch.setenv("MAX_CONCURRENT_INVESTIGATIONS", value)
+
+    with pytest.raises(ConfigurationError, match="MAX_CONCURRENT_INVESTIGATIONS"):
+        api.app_from_environment()
+
+
 @pytest.mark.usefixtures("bedrock_credentials_only")
 def test_every_model_call_is_capped_at_max_tokens_per_call(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MAX_TOKENS_PER_CALL", "1234")
