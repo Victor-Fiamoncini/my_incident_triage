@@ -4,6 +4,7 @@ import threading
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 
 from pydantic import BaseModel
 
@@ -12,6 +13,7 @@ from incident_triage.diagnose import ProposalAnswer, SuggestedTest
 from incident_triage.incident import Incident, IncidentStatus
 from incident_triage.incident_store import IncidentStore
 from incident_triage.language_model import LanguageModel
+from incident_triage.notifier import ProposalNotification
 from incident_triage.triage import TriageAssessment
 
 
@@ -175,3 +177,26 @@ def scripted_model(
             "critic_review": critic or CRITIC_APPROVES,
         }
     )
+
+
+@dataclass
+class ManualClock:
+    """A `Clock` that stands still until `advance()` moves it."""
+
+    current: datetime = field(default_factory=lambda: datetime(2026, 12, 1, 9, 0, tzinfo=UTC))
+
+    def now(self) -> datetime:
+        return self.current
+
+    def advance(self, by: timedelta) -> None:
+        self.current += by
+
+
+@dataclass
+class RecordingNotifier:
+    """A `Notifier` that records every notification instead of sending it."""
+
+    notifications: list[ProposalNotification] = field(default_factory=list)
+
+    def proposal_ready(self, notification: ProposalNotification) -> None:
+        self.notifications.append(notification)
