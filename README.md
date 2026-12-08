@@ -40,6 +40,7 @@ pre-commit install    # hooks: commitlint, ruff, mypy, pytest
 uv sync
 export AWS_REGION=us-east-1                 # plus AWS credentials with Bedrock access
 export GITHUB_TOKEN=github_pat_...          # fine-grained PAT, read access to the Target Repository
+export ALLOWED_REPOSITORIES=Victor-Fiamoncini/my_linktree   # comma-separated Target Repositories
 uv run incident-triage triage examples/alert.json   # or `-` to read the Alert from stdin
 ```
 
@@ -49,7 +50,9 @@ It then prints the Proposal: root cause, confidence (0.0–1.0), explanation, th
 
 Every fix is reviewed by the **Critic** before the CLI prints it. A fix where the model wrote anything the sanitizer recognizes as a secret or personal data is sent back to the diagnose step by those deterministic rules, without reaching the Critic's model. Otherwise the Critic's model checks whether the fix addresses the root cause or only masks the error, whether it touches sensitive code (authentication, billing, migrations), and whether it may regress. It approves the fix or sends the work back, either to code investigation (reading the files it names, when they exist at the Ref) or to the diagnose step (with its issues). After `MAX_ITERATIONS` (2) reviews the Proposal is final either way, and an unapproved one is printed as rejected by the Critic. The CLI then prints the Action rule: a Pull Request is allowed only with an applicable patch and the Critic's approval, and it is the default Action only when the confidence is also at least 0.7. Otherwise the default is an Issue. Nothing is written to GitHub.
 
-The CLI refuses to start when Bedrock credentials, the region or `GITHUB_TOKEN` are missing. Optional settings:
+An Alert for a repository outside `ALLOWED_REPOSITORIES` (compared case-insensitively, like GitHub) is refused before anything is looked up.
+
+The CLI and the HTTP API refuse to start when Bedrock credentials, the region, `GITHUB_TOKEN` or `ALLOWED_REPOSITORIES` are missing. Optional settings:
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -57,6 +60,17 @@ The CLI refuses to start when Bedrock credentials, the region or `GITHUB_TOKEN` 
 | `BEDROCK_DIAGNOSIS_MODEL_ID` | `global.anthropic.claude-sonnet-5-5` | Model used by the `diagnose_and_propose` node |
 | `BEDROCK_CRITIC_MODEL_ID` | `global.anthropic.claude-haiku-5-5` | Model used by the `critic_review` node |
 | `MAX_TOKENS_PER_CALL` | `4096` | Output cap per model call |
+
+### Investigate an Alert over HTTP
+
+With the same environment as the CLI, serve the local, synchronous Investigation endpoint and post a canonical Alert to it:
+
+```sh
+uv run uvicorn --factory incident_triage.api:app_from_environment   # listens on 127.0.0.1:8000
+curl -s -X POST localhost:8000/investigations -H 'Content-Type: application/json' -d @examples/alert.json
+```
+
+The request waits for the whole Investigation and answers `200` with the result as JSON: `incident_id`, `severity`, `summary`, `code_reading` and `proposal` (the fix with its patch, the Critic's review and the Action rule's `action_options`). A repository outside `ALLOWED_REPOSITORIES` gets `403`; a malformed Alert gets `422` with one `{"field", "problem"}` entry per problem, never echoing the submitted values. Nothing is written to GitHub.
 
 ### Tests
 

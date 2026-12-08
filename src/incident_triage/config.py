@@ -58,3 +58,12 @@ def code_host_from_environment(environ: Mapping[str, str] | None = None) -> GitH
             "GITHUB_TOKEN is not set; a fine-grained PAT scoped to the Target Repository is required."
         )
     return GitHubCodeHost(token=token)
+
+
+def allowed_repositories_from_environment(environ: Mapping[str, str] | None = None) -> list[str]:
+    """Read the Target Repositories (`owner/name`, comma-separated) from `ALLOWED_REPOSITORIES`; refuse none."""
+    env = os.environ if environ is None else environ
+    repositories = [entry.strip() for entry in env.get("ALLOWED_REPOSITORIES", "").split(",") if entry.strip()]
+    if not repositories:
+        raise ConfigurationError("ALLOWED_REPOSITORIES is not set; name at least one Target Repository as owner/name.")
+    return repositories

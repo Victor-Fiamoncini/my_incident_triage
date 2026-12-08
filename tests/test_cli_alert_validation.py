@@ -89,3 +89,14 @@ def test_missing_alert_file_is_reported_without_a_traceback(run_cli: RunCli, tmp
 
     assert code == 2
     assert "Cannot read Alert" in err
+
+
+def test_alert_for_a_repository_outside_the_allowlist_is_refused(run_cli: RunCli) -> None:
+    fake = model()
+
+    code, out, err = run_cli(sample_alert(repository="someone-else/their_app"), fake)
+
+    assert code == 2
+    assert out == ""
+    assert "not a Target Repository" in err
+    assert fake.calls == []
