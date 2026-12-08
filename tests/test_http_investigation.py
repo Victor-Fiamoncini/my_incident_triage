@@ -6,8 +6,8 @@ from incident_triage.critic import CriticReview
 from incident_triage.triage import TriageAssessment
 
 from .conftest import PostAlert, sample_alert
+from .drill import CONTROLLER, CONTROLLER_SOURCE, alert, answer, applied, host
 from .fakes import InMemoryCodeHost, scripted_model
-from .test_cli_proposal import CONTROLLER, CONTROLLER_SOURCE, alert, answer, applied, host
 
 
 def test_alert_is_investigated_and_the_result_returned_as_json(post_alert: PostAlert) -> None:
@@ -35,7 +35,7 @@ def test_result_carries_the_root_cause_and_a_diff_that_applies(post_alert: PostA
     fix = response.json()["proposal"]["proposed_fix"]
     assert fix["root_cause"] == "Profile.find_by returns nil for an unknown id."
     assert fix["confidence_score"] == 0.8
-    patched = applied("Patch:\n" + fix["patch"]["unified_diff"], {CONTROLLER: CONTROLLER_SOURCE}, tmp_path)
+    patched = applied(fix["patch"]["unified_diff"], {CONTROLLER: CONTROLLER_SOURCE}, tmp_path)
     assert patched[CONTROLLER] == (
         "class ProfilesController < ApplicationController\n"
         "  def show\n"

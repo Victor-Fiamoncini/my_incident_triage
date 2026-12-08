@@ -8,7 +8,7 @@ Read during review. Formatting, imports, typing and tests are enforced by ruff, 
 - **Adapters get secondary-seam tests only.** An adapter test (`GitHubCodeHost`, `BedrockLanguageModel`) checks the mapping between the port and the external API: URLs, headers, status handling. It carries no business rules; those belong in the core and its seam tests.
 - **External services are opt-in.** Tests that reach a real service are marked `live` and stay out of the default run.
 - **Expected values come from the spec or a worked example**, never recomputed the way the code computes them.
-- **A generated diff is checked by applying it.** Tests that print a patch also run it through `git apply` (`applied()` in `tests/test_cli_proposal.py`) and compare the resulting files with hand-written content.
+- **A generated diff is checked by applying it.** Tests that receive a patch, from any edge, also run it through `git apply` (`applied()` in `tests/drill.py`) and compare the resulting files with hand-written content.
 
 ## Domain and structure
 
@@ -20,4 +20,4 @@ Read during review. Formatting, imports, typing and tests are enforced by ruff, 
 ## Safety
 
 - **Only Sanitized Incidents leave the process.** Model prompts, GitHub queries and anything else sent to an external service are built from the Sanitized Incident, never from the raw Alert.
-- **Errors never echo secrets.** Exception messages and CLI errors name the field or request, never the submitted value, token or response body.
+- **Errors never echo secrets.** Exception messages and CLI errors name the field or request, never the submitted value, token or response body. Framework defaults count: FastAPI's 422 carries each field's `input`, so `api.py` replaces it with field and problem only. Every edge that refuses input has a test submitting a secret and asserting it never comes back (e.g. `test_refusal_never_echoes_submitted_values`).

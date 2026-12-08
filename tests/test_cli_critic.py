@@ -9,8 +9,8 @@ from incident_triage.diagnose import SuggestedTest
 from incident_triage.patch import Replacement
 
 from .conftest import RunCli
+from .drill import CONTROLLER, CONTROLLER_SOURCE, DRILL_REF, alert, answer, applied, host, printed_patch
 from .fakes import RecordedRead, scripted_model
-from .test_cli_proposal import CONTROLLER, CONTROLLER_SOURCE, DRILL_REF, alert, answer, applied, host
 
 REPOSITORY = "Victor-Fiamoncini/my_linktree"
 
@@ -81,7 +81,8 @@ def test_a_proposal_still_unapproved_after_max_iterations_is_rejected_by_the_cri
         "Default Action: Issue\n"
         "Pull Request allowed: no\n"
     ) in out
-    assert applied(out.split("Critic:", 1)[0], {CONTROLLER: CONTROLLER_SOURCE}, tmp_path)[CONTROLLER] == (
+    patch = printed_patch(out.split("Critic:", 1)[0])
+    assert applied(patch, {CONTROLLER: CONTROLLER_SOURCE}, tmp_path)[CONTROLLER] == (
         "class ProfilesController < ApplicationController\n"
         "  def show\n"
         "    @profile = Profile.find(params[:id])\n"

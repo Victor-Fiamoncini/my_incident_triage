@@ -1,72 +1,25 @@
 """The Investigation produces a Proposal: root cause, a generated diff from replacement blocks, a suggested test."""
 
-import subprocess
 from pathlib import Path
 
 import pytest
 
-from incident_triage.diagnose import ProposalAnswer, SuggestedTest
+from incident_triage.diagnose import SuggestedTest
 from incident_triage.patch import Replacement
 
-from .conftest import RunCli, sample_alert
-from .fakes import InMemoryCodeHost, scripted_model
-
-DRILL_REF = "drill/nil-profile"
-CONTROLLER = "app/controllers/profiles_controller.rb"
-CONTROLLER_SOURCE = (
-    "class ProfilesController < ApplicationController\n"
-    "  def show\n"
-    "    @profile = Profile.find_by(id: params[:id])\n"
-    "    render :show\n"
-    "  end\n"
-    "end\n"
+from .conftest import RunCli
+from .drill import (
+    CONTROLLER,
+    CONTROLLER_SOURCE,
+    SPEC,
+    SPEC_SOURCE,
+    alert,
+    answer,
+    applied,
+    host,
+    printed_patch,
 )
-SPEC = "spec/requests/profiles_spec.rb"
-SPEC_SOURCE = 'RSpec.describe "Profiles" do\nend\n'
-
-
-def frame(filename: str) -> dict[str, object]:
-    return {"filename": filename, "function": "show", "lineno": 3, "in_app": True}
-
-
-def host(files: dict[str, str] | None = None) -> InMemoryCodeHost:
-    return InMemoryCodeHost(trees={DRILL_REF: files if files is not None else {CONTROLLER: CONTROLLER_SOURCE}})
-
-
-def alert(*paths: str) -> dict[str, object]:
-    return sample_alert(ref=DRILL_REF, frames=[frame(path) for path in paths or (CONTROLLER,)], metadata={})
-
-
-def answer(
-    replacements: list[Replacement] | None = None,
-    suggested_test: SuggestedTest | None = None,
-) -> ProposalAnswer:
-    return ProposalAnswer(
-        root_cause="Profile.find_by returns nil for an unknown id.",
-        confidence_score=0.8,
-        explanation="The view calls display_name on a nil profile.",
-        replacements=replacements
-        if replacements is not None
-        else [
-            Replacement(
-                path=CONTROLLER,
-                original="Profile.find_by(id: params[:id])",
-                new="Profile.find(params[:id])",
-            )
-        ],
-        suggested_test=suggested_test
-        or SuggestedTest(path=SPEC, code='it "returns 404 for an unknown profile"', replacements=[]),
-    )
-
-
-def applied(out: str, files: dict[str, str], directory: Path) -> dict[str, str]:
-    """The files after `git apply` of the patch the CLI printed last: proof the diff applies, not just reads right."""
-    for path, content in files.items():
-        (directory / path).parent.mkdir(parents=True, exist_ok=True)
-        (directory / path).write_bytes(content.encode("utf-8"))
-    patch = out.split("Patch:\n", 1)[1]
-    subprocess.run(["git", "apply", "-"], input=patch.encode("utf-8"), cwd=directory, check=True)
-    return {path: (directory / path).read_bytes().decode("utf-8") for path in files}
+from .fakes import scripted_model
 
 
 def test_prints_the_root_cause_and_the_generated_diff_of_an_applicable_patch(run_cli: RunCli, tmp_path: Path) -> None:
@@ -89,7 +42,7 @@ def test_prints_the_root_cause_and_the_generated_diff_of_an_applicable_patch(run
         "   end\n"
         " end\n"
     ) in out
-    assert applied(out, {CONTROLLER: CONTROLLER_SOURCE}, tmp_path)[CONTROLLER] == (
+    assert applied(printed_patch(out), {CONTROLLER: CONTROLLER_SOURCE}, tmp_path)[CONTROLLER] == (
         "class ProfilesController < ApplicationController\n"
         "  def show\n"
         "    @profile = Profile.find(params[:id])\n"
@@ -170,7 +123,7 @@ def test_when_the_spec_file_was_read_the_suggested_test_is_a_change_to_it_in_the
         " end\n"
     ) in out
     assert "--- a/app/controllers/profiles_controller.rb\n" in out
-    assert applied(out, files, tmp_path)[SPEC] == (
+    assert applied(printed_patch(out), files, tmp_path)[SPEC] == (
         'RSpec.describe "Profiles" do\n  it "returns 404 for an unknown profile"\nend\n'
     )
 
@@ -279,4 +232,4 @@ def test_the_generated_diff_applies_with_git(
         alert(), scripted_model(proposal=answer(replacements=blocks)), code_host=host({CONTROLLER: source})
     )
 
-    assert applied(out, {CONTROLLER: source}, tmp_path)[CONTROLLER] == expected
+    assert applied(printed_patch(out), {CONTROLLER: source}, tmp_path)[CONTROLLER] == expected
