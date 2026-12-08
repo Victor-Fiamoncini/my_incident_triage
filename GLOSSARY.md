@@ -47,7 +47,7 @@ The automatic phase that goes from a Sanitized Incident to a Proposal, including
 _Avoid_: run, analysis, pipeline
 
 **Proposal**:
-The outcome of an Investigation: root cause, confidence, suggested fix and the Critic's verdict, awaiting a Decision.
+The outcome of an Investigation: root cause, confidence, suggested fix and the Critic's verdict, awaiting a Decision. _Diagnose_ names the Investigation step that drafts it (`diagnose_and_propose`, its model `BEDROCK_DIAGNOSIS_MODEL_ID`); the Proposal itself is never called a diagnosis.
 _Avoid_: diagnosis, suggestion, draft
 
 **Critic**:
