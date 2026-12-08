@@ -171,8 +171,71 @@ def test_allowed_repositories_are_a_comma_separated_list(monkeypatch: pytest.Mon
     assert "Victor-Fiamoncini/my_linktree, Victor-Fiamoncini/other_app" not in target_repositories
 
 
-@pytest.mark.usefixtures("credentials_without_allowlist")
-def test_http_api_is_built_when_configuration_is_complete(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.fixture
+def credentials_without_webhook_secret(
+    credentials_without_allowlist: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     monkeypatch.setenv("ALLOWED_REPOSITORIES", "Victor-Fiamoncini/my_linktree")
+    monkeypatch.setenv("INCIDENT_DATABASE", str(tmp_path / "incidents.sqlite3"))
+    monkeypatch.delenv("CUSTOM_WEBHOOK_SECRET", raising=False)
+
+
+@pytest.mark.usefixtures("credentials_without_webhook_secret")
+def test_http_api_refuses_to_start_without_the_custom_webhook_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CUSTOM_WEBHOOK_SECRET", "  ")
+
+    with pytest.raises(ConfigurationError, match="CUSTOM_WEBHOOK_SECRET"):
+        api.app_from_environment()
+
+
+@pytest.mark.usefixtures("credentials_without_webhook_secret")
+def test_http_api_is_built_when_configuration_is_complete(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("CUSTOM_WEBHOOK_SECRET", "webhook-secret")
 
     api.app_from_environment()
+
+    assert (tmp_path / "incidents.sqlite3").exists()
+
+
+@pytest.mark.usefixtures("credentials_without_webhook_secret")
+@pytest.mark.parametrize("value", ["0", "-5", "soon"])
+def test_timeout_must_be_a_positive_number_of_seconds(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv("CUSTOM_WEBHOOK_SECRET", "webhook-secret")
+    monkeypatch.setenv("TIMEOUT_SECONDS", value)
+
+    with pytest.raises(ConfigurationError, match="TIMEOUT_SECONDS"):
+        api.app_from_environment()
+
+
+@pytest.mark.usefixtures("credentials_without_webhook_secret")
+@pytest.mark.parametrize("value", ["0", "many"])
+def test_concurrency_limit_must_be_a_positive_integer(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv("CUSTOM_WEBHOOK_SECRET", "webhook-secret")
+    monkeypatch.setenv("MAX_CONCURRENT_INVESTIGATIONS", value)
+
+    with pytest.raises(ConfigurationError, match="MAX_CONCURRENT_INVESTIGATIONS"):
+        api.app_from_environment()
+
+
+@pytest.mark.usefixtures("bedrock_credentials_only")
+def test_every_model_call_is_capped_at_max_tokens_per_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MAX_TOKENS_PER_CALL", "1234")
+
+    model = language_model_from_environment()
+
+    for task in ("triage", "diagnose_and_propose", "critic_review"):
+        assert model.client_for(task).max_tokens == 1234
+
+
+@pytest.mark.usefixtures("bedrock_credentials_only")
+def test_max_tokens_per_call_defaults_to_4096() -> None:
+    assert language_model_from_environment().client_for("triage").max_tokens == 4096
+
+
+@pytest.mark.usefixtures("bedrock_credentials_only")
+@pytest.mark.parametrize("value", ["0", "lots"])
+def test_max_tokens_per_call_must_be_a_positive_integer(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv("MAX_TOKENS_PER_CALL", value)
+
+    with pytest.raises(ConfigurationError, match="MAX_TOKENS_PER_CALL"):
+        language_model_from_environment()

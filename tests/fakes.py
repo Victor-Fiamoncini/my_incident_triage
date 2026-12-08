@@ -1,5 +1,7 @@
 """Test doubles for the application's ports."""
 
+import threading
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
@@ -7,6 +9,9 @@ from pydantic import BaseModel
 
 from incident_triage.critic import CriticReview
 from incident_triage.diagnose import ProposalAnswer, SuggestedTest
+from incident_triage.incident import Incident, IncidentStatus
+from incident_triage.incident_store import IncidentStore
+from incident_triage.language_model import LanguageModel
 from incident_triage.triage import TriageAssessment
 
 
@@ -39,6 +44,71 @@ class ScriptedLanguageModel:
 
     def everything_received(self) -> str:
         return "\n".join(f"{c.task}\n{c.system}\n{c.prompt}" for c in self.calls)
+
+
+@dataclass
+class HeldLanguageModel:
+    """Wraps a `LanguageModel` and holds every call until `release()` (or `hold_for` seconds as a safety net)."""
+
+    inner: LanguageModel
+    hold_for: float = 5
+    _released: threading.Event = field(default_factory=threading.Event)
+
+    def generate[T: BaseModel](self, *, task: str, system: str, prompt: str, output: type[T]) -> T:
+        self._released.wait(self.hold_for)
+        return self.inner.generate(task=task, system=system, prompt=prompt, output=output)
+
+    def release(self) -> None:
+        self._released.set()
+
+
+@dataclass
+class SlowLanguageModel:
+    """Wraps a `LanguageModel` and takes `seconds` to answer each call."""
+
+    inner: LanguageModel
+    seconds: float
+
+    def generate[T: BaseModel](self, *, task: str, system: str, prompt: str, output: type[T]) -> T:
+        time.sleep(self.seconds)
+        return self.inner.generate(task=task, system=system, prompt=prompt, output=output)
+
+
+class ModelUnavailable(Exception):
+    """What `FailingLanguageModel` raises."""
+
+
+@dataclass
+class FailingLanguageModel:
+    """A `LanguageModel` whose every call fails with `message`."""
+
+    message: str = "the model is unavailable"
+
+    def generate[T: BaseModel](self, *, task: str, system: str, prompt: str, output: type[T]) -> T:
+        raise ModelUnavailable(self.message)
+
+
+class StoreUnavailable(Exception):
+    """What `StoreFailingOn` raises."""
+
+
+@dataclass
+class StoreFailingOn:
+    """Wraps an `IncidentStore`; raises instead of moving any Incident into `status`."""
+
+    inner: IncidentStore
+    status: IncidentStatus
+
+    def create_if_absent(self, incident: Incident) -> bool:
+        return self.inner.create_if_absent(incident)
+
+    def get(self, incident_id: str) -> Incident | None:
+        return self.inner.get(incident_id)
+
+    def update(self, incident: Incident, *, expected_status: IncidentStatus) -> bool:
+        if incident.status == self.status:
+            raise StoreUnavailable("database is locked")
+        return self.inner.update(incident, expected_status=expected_status)
 
 
 @dataclass(frozen=True)

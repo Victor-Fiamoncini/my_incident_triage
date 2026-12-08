@@ -23,11 +23,12 @@ class BedrockLanguageModel:
             raise ValueError(f"No Bedrock model configured for task {task!r}.") from None
 
     def generate[T: BaseModel](self, *, task: str, system: str, prompt: str, output: type[T]) -> T:
-        structured: Any = self._client(task).with_structured_output(output, method="json_schema")
+        structured: Any = self.client_for(task).with_structured_output(output, method="json_schema")
         answer = structured.invoke([("system", system), ("human", prompt)])
         return output.model_validate(answer)
 
-    def _client(self, task: str) -> ChatBedrockConverse:
+    def client_for(self, task: str) -> ChatBedrockConverse:
+        """The Converse client for `task`: its own model ID, and every call capped at `max_tokens`."""
         if task not in self._clients:
             self._clients[task] = ChatBedrockConverse(
                 model_id=self.model_for(task),
