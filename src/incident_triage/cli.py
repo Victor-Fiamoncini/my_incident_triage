@@ -11,8 +11,9 @@ from .alert import Alert
 from .code_host import CodeHost
 from .code_reading import CodeSnippet
 from .config import ConfigurationError, code_host_from_environment, language_model_from_environment
+from .diagnose import ProposedFix
 from .language_model import LanguageModel
-from .proposal import Proposal
+from .proposal import Action, Proposal
 from .service import IncidentService
 
 
@@ -54,21 +55,36 @@ def run(
 
 
 def _write_proposal(stdout: TextIO, proposal: Proposal) -> None:
-    stdout.write(f"Root cause: {proposal.root_cause}\n")
-    stdout.write(f"Confidence: {proposal.confidence_score:.2f}\n")
-    stdout.write(f"Explanation:\n{_indent(proposal.explanation)}")
-    test = proposal.suggested_test
-    if proposal.test_in_patch:
+    _write_proposed_fix(stdout, proposal.proposed_fix)
+    reviews = f"{proposal.iteration_count} review{'s' if proposal.iteration_count != 1 else ''}"
+    verdict = "rejected" if proposal.rejected_by_critic else "approved"
+    stdout.write(f"Critic: {verdict} after {reviews}\n")
+    for issue in proposal.critic_review.issues:
+        stdout.write(f"  {issue}\n")
+    options = proposal.action_options
+    stdout.write(f"Default Action: {_ACTION_NAMES[options.default_action]}\n")
+    stdout.write(f"Pull Request allowed: {'yes' if options.pull_request_allowed else 'no'}\n")
+
+
+_ACTION_NAMES: dict[Action, str] = {"issue": "Issue", "pull_request": "Pull Request"}
+
+
+def _write_proposed_fix(stdout: TextIO, fix: ProposedFix) -> None:
+    stdout.write(f"Root cause: {fix.root_cause}\n")
+    stdout.write(f"Confidence: {fix.confidence_score:.2f}\n")
+    stdout.write(f"Explanation:\n{_indent(fix.explanation)}")
+    test = fix.suggested_test
+    if fix.test_in_patch:
         stdout.write(f"Suggested test: included in the patch as a change to {test.path}\n")
     else:
         stdout.write(f"Suggested test ({test.path}):\n{_indent(test.code)}")
-        for problem in proposal.test_problems:
+        for problem in fix.test_problems:
             stdout.write(f"  kept as text: {problem}\n")
-    if proposal.patch.unified_diff is not None:
-        stdout.write(f"Patch:\n{proposal.patch.unified_diff}")
+    if fix.patch.unified_diff is not None:
+        stdout.write(f"Patch:\n{fix.patch.unified_diff}")
     else:
         stdout.write("Patch: none, the suggested fix cannot be applied\n")
-        for problem in proposal.patch.problems:
+        for problem in fix.patch.problems:
             stdout.write(f"  {problem}\n")
 
 

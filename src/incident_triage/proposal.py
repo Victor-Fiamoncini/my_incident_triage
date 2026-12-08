@@ -1,122 +1,57 @@
-"""The `diagnose_and_propose` node: root cause, confidence, explanation, suggested fix and test, as a Proposal."""
+"""The Proposal: the reviewed outcome of an Investigation, with the Critic's verdict and the Action rule."""
 
-import json
-from collections.abc import Mapping
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, computed_field
 
-from .code_reading import CodeReading, CodeSnippet
-from .language_model import LanguageModel
-from .patch import Patch, Replacement, build_patch
-from .sanitizer import SanitizedIncident
-from .triage import Severity
+from .critic import CriticReview
+from .diagnose import ProposedFix
 
-SYSTEM_PROMPT = (
-    "You diagnose production errors in a Ruby on Rails application. Given an Incident and the files read from "
-    "its repository at the Ref, find the root cause, rate your confidence between 0.0 and 1.0, explain your "
-    "reasoning in plain language, and propose the smallest fix that addresses the root cause rather than masking "
-    "the error. Express the fix as replacement blocks: each names a file you were shown, an `original` snippet "
-    "copied exactly from it (whitespace included) that occurs exactly once in that file, and the `new` snippet "
-    "replacing it. Never write a diff yourself. Also suggest a test that would have caught the error: give the "
-    "path of the spec file it belongs in and the test code; when that spec file is among the files shown, also "
-    "express the test as replacement blocks on it. Follow the repository's own conventions and vocabulary."
-)
+type Action = Literal["issue", "pull_request"]
+
+CONFIDENCE_THRESHOLD = 0.7
 
 
-class SuggestedTest(BaseModel):
-    """A test that would have caught the error, for the spec file at `path`."""
+class ActionOptions(BaseModel):
+    """The Action suggested by default for the Decision, and whether a Pull Request may be chosen at all."""
 
     model_config = ConfigDict(frozen=True)
 
-    path: str
-    code: str
-    replacements: list[Replacement] = Field(
-        default_factory=list,
-        description="The test as replacement blocks on the spec file at `path`, only when that file was shown.",
-    )
-
-    def is_change_to(self, files_read: Mapping[str, CodeSnippet]) -> bool:
-        """Whether the test is expressed as replacement blocks on its spec file, and that file was read."""
-        return (
-            self.path in files_read
-            and bool(self.replacements)
-            and all(block.path == self.path for block in self.replacements)
-        )
-
-
-class ProposalAnswer(BaseModel):
-    """What the model answers for the `diagnose_and_propose` node."""
-
-    root_cause: str = Field(min_length=1)
-    confidence_score: float = Field(ge=0.0, le=1.0)
-    explanation: str = Field(min_length=1)
-    replacements: list[Replacement]
-    suggested_test: SuggestedTest
+    default_action: Action
+    pull_request_allowed: bool
 
 
 class Proposal(BaseModel):
-    """The outcome of the Investigation so far: root cause, confidence, suggested fix and generated diff."""
+    """What awaits a Decision: the last fix drafted and the Critic's verdict on it."""
 
     model_config = ConfigDict(frozen=True)
 
-    root_cause: str
-    confidence_score: float
-    explanation: str
-    replacements: list[Replacement]
-    suggested_test: SuggestedTest
-    test_in_patch: bool
-    """Whether the suggested test is part of the patch (as a change to its spec file) rather than kept as text."""
-    test_problems: list[str]
-    """Why a test expressed as a change to its spec file was kept as text instead."""
-    patch: Patch
-    """The diff generated from the fix's replacement blocks (and the test's, when they apply too); it has none when
-    any block of the fix cannot be applied."""
+    proposed_fix: ProposedFix
+    critic_review: CriticReview
+    iteration_count: int
+    """How many times the Critic reviewed a fix during the Investigation."""
+    action_options: ActionOptions
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def rejected_by_critic(self) -> bool:
+        return not self.critic_review.approved_by_critic
 
 
-def diagnose_and_propose(
-    incident: SanitizedIncident,
-    severity: Severity,
-    summary: str,
-    code_reading: CodeReading,
-    language_model: LanguageModel,
-) -> Proposal:
-    answer = language_model.generate(
-        task="diagnose_and_propose",
-        system=SYSTEM_PROMPT,
-        prompt=_prompt(incident, severity, summary, code_reading),
-        output=ProposalAnswer,
+def action_options(proposed_fix: ProposedFix, critic_review: CriticReview) -> ActionOptions:
+    """A Pull Request needs a valid patch and the Critic's approval; it is the default only with enough confidence."""
+    pull_request_allowed = proposed_fix.has_patch() and critic_review.approved_by_critic
+    confident = proposed_fix.confidence_score >= CONFIDENCE_THRESHOLD
+    return ActionOptions(
+        default_action="pull_request" if pull_request_allowed and confident else "issue",
+        pull_request_allowed=pull_request_allowed,
     )
-    files_read = {snippet.path: snippet for snippet in code_reading.code_snippets}
-    test = answer.suggested_test
-    patch = build_patch(answer.replacements, files_read)
-    test_in_patch, test_problems = False, []
-    if patch.unified_diff is not None and test.is_change_to(files_read):
-        with_test = build_patch([*answer.replacements, *test.replacements], files_read)
-        if with_test.unified_diff is not None:
-            patch, test_in_patch = with_test, True
-        else:
-            test_problems = with_test.problems
+
+
+def finalise_proposal(proposed_fix: ProposedFix, critic_review: CriticReview, iteration_count: int) -> Proposal:
     return Proposal(
-        root_cause=answer.root_cause,
-        confidence_score=answer.confidence_score,
-        explanation=answer.explanation,
-        replacements=answer.replacements,
-        suggested_test=test,
-        test_in_patch=test_in_patch,
-        test_problems=test_problems,
-        patch=patch,
+        proposed_fix=proposed_fix,
+        critic_review=critic_review,
+        iteration_count=iteration_count,
+        action_options=action_options(proposed_fix, critic_review),
     )
-
-
-def _prompt(incident: SanitizedIncident, severity: Severity, summary: str, code_reading: CodeReading) -> str:
-    triage = json.dumps({"severity": severity, "summary": summary}, indent=2)
-    parts = [f"Incident:\n{incident.model_dump_json(indent=2)}", f"Triage:\n{triage}"]
-    parts += [_file_section("Repository context document", document) for document in code_reading.repository_context]
-    parts += [_file_section("File", snippet) for snippet in code_reading.code_snippets]
-    return "\n\n".join(parts)
-
-
-def _file_section(kind: str, snippet: CodeSnippet) -> str:
-    cut = "" if snippet.truncated_at is None else f" (truncated to {snippet.truncated_at} bytes)"
-    content = snippet.content if snippet.content.endswith("\n") else f"{snippet.content}\n"
-    return f"{kind} {snippet.path}{cut}:\n<<<\n{content}>>>"

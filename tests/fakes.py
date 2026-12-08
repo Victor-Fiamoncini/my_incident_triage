@@ -1,10 +1,12 @@
 """Test doubles for the application's ports."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from pydantic import BaseModel
 
-from incident_triage.proposal import ProposalAnswer, SuggestedTest
+from incident_triage.critic import CriticReview
+from incident_triage.diagnose import ProposalAnswer, SuggestedTest
 from incident_triage.triage import TriageAssessment
 
 
@@ -17,15 +19,23 @@ class RecordedCall:
 
 @dataclass
 class ScriptedLanguageModel:
-    """A `LanguageModel` that answers each task from a script and records every call."""
+    """A `LanguageModel` that answers each task from a script and records every call.
 
-    script: dict[str, BaseModel]
+    A task scripted with a sequence gets its answers in order, the last one repeating once the others are used.
+    """
+
+    script: dict[str, BaseModel | Sequence[BaseModel]]
     calls: list[RecordedCall] = field(default_factory=list)
 
     def generate[T: BaseModel](self, *, task: str, system: str, prompt: str, output: type[T]) -> T:
+        answered = sum(1 for call in self.calls if call.task == task)
         self.calls.append(RecordedCall(task=task, system=system, prompt=prompt))
-        response = self.script[task]
+        scripted = self.script[task]
+        response = scripted if isinstance(scripted, BaseModel) else scripted[min(answered, len(scripted) - 1)]
         return output.model_validate(response.model_dump())
+
+    def prompts_for(self, task: str) -> list[str]:
+        return [call.prompt for call in self.calls if call.task == task]
 
     def everything_received(self) -> str:
         return "\n".join(f"{c.task}\n{c.system}\n{c.prompt}" for c in self.calls)
@@ -69,11 +79,18 @@ class InMemoryCodeHost:
         return sorted(path for path, content in files.items() if query in content)
 
 
+CRITIC_APPROVES = CriticReview(approved_by_critic=True, issues=[])
+
+
 def scripted_model(
     triage: TriageAssessment | None = None,
-    proposal: ProposalAnswer | None = None,
+    proposal: ProposalAnswer | Sequence[ProposalAnswer] | None = None,
+    critic: CriticReview | Sequence[CriticReview] | None = None,
 ) -> ScriptedLanguageModel:
-    """A `ScriptedLanguageModel` answering every Investigation node, with placeholder answers where not given."""
+    """A `ScriptedLanguageModel` answering every Investigation node, with placeholder answers where not given.
+
+    The Critic approves unless told otherwise.
+    """
     return ScriptedLanguageModel(
         script={
             "triage": triage or TriageAssessment(severity="low", summary="x"),
@@ -85,5 +102,6 @@ def scripted_model(
                 replacements=[],
                 suggested_test=SuggestedTest(path="spec/x_spec.rb", code="x", replacements=[]),
             ),
+            "critic_review": critic or CRITIC_APPROVES,
         }
     )

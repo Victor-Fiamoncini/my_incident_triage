@@ -3,7 +3,8 @@
 import pytest
 
 from incident_triage.config import language_model_from_environment
-from incident_triage.proposal import ProposalAnswer
+from incident_triage.critic import CriticReview
+from incident_triage.diagnose import ProposalAnswer
 from incident_triage.triage import TriageAssessment
 
 pytestmark = pytest.mark.live
@@ -39,3 +40,19 @@ def test_bedrock_answers_the_diagnose_and_propose_task_in_the_expected_shape() -
 
     assert 0.0 <= answer.confidence_score <= 1.0
     assert answer.root_cause
+
+
+def test_bedrock_answers_the_critic_review_task_in_the_expected_shape() -> None:
+    model = language_model_from_environment()
+
+    answer = model.generate(
+        task="critic_review",
+        system="Review the proposed fix. Approve it, or list its issues and say where the work goes back to.",
+        prompt=(
+            "NoMethodError: undefined method `display_name' for nil in ProfilesController#show.\n\n"
+            "Proposed fix: wrap the view in `rescue NoMethodError` and render nothing."
+        ),
+        output=CriticReview,
+    )
+
+    assert answer.next in {"investigate", "diagnose"}
