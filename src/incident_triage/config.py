@@ -6,7 +6,9 @@ from collections.abc import Mapping
 import boto3
 
 from .bedrock import BedrockLanguageModel
+from .discord import DiscordNotifier
 from .github import GitHubCodeHost
+from .notifier import LogNotifier, Notifier
 from .orchestrator import MAX_CONCURRENT_INVESTIGATIONS, TIMEOUT_SECONDS
 from .sqlite_incident_store import SqliteIncidentStore
 from .target_repositories import TargetRepositories
@@ -17,6 +19,7 @@ DEFAULT_CRITIC_MODEL_ID = "global.anthropic.claude-haiku-5-5"
 # Room for a Proposal with its replacement blocks and suggested test.
 DEFAULT_MAX_TOKENS_PER_CALL = 4096
 DEFAULT_INCIDENT_DATABASE = "incidents.sqlite3"
+DEFAULT_PUBLIC_URL = "http://127.0.0.1:8000"
 
 
 class ConfigurationError(Exception):
@@ -82,6 +85,31 @@ def webhook_secret_from_environment(environ: Mapping[str, str] | None = None) ->
     if not secret:
         raise ConfigurationError("CUSTOM_WEBHOOK_SECRET is not set; custom_webhook Alerts cannot be verified.")
     return secret
+
+
+def decision_token_secret_from_environment(environ: Mapping[str, str] | None = None) -> str:
+    """The HMAC secret decision links are signed with; refuse to hand out unsigned links without one."""
+    env = os.environ if environ is None else environ
+    secret = env.get("DECISION_TOKEN_SECRET", "").strip()
+    if not secret:
+        raise ConfigurationError("DECISION_TOKEN_SECRET is not set; decision links cannot be signed.")
+    return secret
+
+
+def public_url_from_environment(environ: Mapping[str, str] | None = None) -> str:
+    """Where the maintainer reaches this service, for decision links: `PUBLIC_URL` (default http://127.0.0.1:8000)."""
+    env = os.environ if environ is None else environ
+    url = env.get("PUBLIC_URL", "").strip() or DEFAULT_PUBLIC_URL
+    if not url.startswith(("http://", "https://")):
+        raise ConfigurationError("PUBLIC_URL must be an http:// or https:// URL.")
+    return url
+
+
+def notifier_from_environment(environ: Mapping[str, str] | None = None) -> Notifier:
+    """Discord when `DISCORD_WEBHOOK_URL` is set; otherwise notifications go to the log."""
+    env = os.environ if environ is None else environ
+    webhook_url = env.get("DISCORD_WEBHOOK_URL", "").strip()
+    return DiscordNotifier(webhook_url=webhook_url) if webhook_url else LogNotifier()
 
 
 def incident_store_from_environment(environ: Mapping[str, str] | None = None) -> SqliteIncidentStore:

@@ -5,12 +5,24 @@ import logging
 from pydantic import BaseModel, ConfigDict
 
 from .alert import Alert
+from .clock import Clock, SystemClock
 from .code_host import CodeHost
+from .decision import (
+    DECISION_TOKEN_TTL,
+    ActionNotAllowed,
+    AlreadyDecided,
+    Decision,
+    DecisionExpired,
+    UnknownDecisionLink,
+    hash_token,
+)
+from .decision_links import DecisionLinks
 from .incident import Incident, IncidentStatus, InvestigationResult
 from .incident_store import IncidentStore
 from .investigation import build_investigation_graph
 from .language_model import LanguageModel
 from .orchestrator import Orchestrator
+from .proposal import Action
 from .sanitizer import SanitizedIncident, sanitize
 from .target_repositories import TargetRepositories
 
@@ -35,7 +47,7 @@ class Receipt(BaseModel):
 
 class IncidentService:
     """The core. Synchronous Investigations need only the model, the code host and the Target Repositories; the
-    Incident lifecycle also needs an `IncidentStore` and an `Orchestrator`."""
+    Incident lifecycle also needs an `IncidentStore`, an `Orchestrator` and `DecisionLinks`."""
 
     def __init__(
         self,
@@ -45,11 +57,15 @@ class IncidentService:
         *,
         incident_store: IncidentStore | None = None,
         orchestrator: Orchestrator | None = None,
+        decision_links: DecisionLinks | None = None,
+        clock: Clock | None = None,
     ) -> None:
         self._graph = build_investigation_graph(language_model, code_host)
         self._target_repositories = target_repositories
         self._incident_store = incident_store
         self._orchestrator = orchestrator
+        self._decision_links = decision_links
+        self._clock = clock if clock is not None else SystemClock()
 
     def investigate_alert(self, alert: Alert) -> InvestigationResult:
         """Investigate an Alert for a Target Repository; refuse any other repository before looking anything up."""
@@ -71,23 +87,36 @@ class IncidentService:
         return Receipt(incident_id=incident.incident_id, status=incident.status, duplicate=False)
 
     def run_investigation(self, incident_id: str) -> None:
-        """Investigate a received Incident and leave it `awaiting_decision` with its Proposal, or `failed`."""
+        """Investigate a received Incident and leave it `awaiting_decision` with its Proposal, or `failed`.
+
+        A Proposal awaiting a Decision gets a decision token, whose link only the maintainer's notification carries.
+        """
         incident = self._required_store.get(incident_id)
         if incident is None:
             return
         investigating = incident.model_copy(update={"status": "investigating"})
         if not self._required_store.update(investigating, expected_status="received"):
             return
+        links = self._required_decision_links
         try:
             result = self._investigate(incident.sanitized_incident)
-            self._required_store.update(
-                investigating.model_copy(update={"status": "awaiting_decision", "investigation_result": result}),
-                expected_status="investigating",
+            token = links.issue(incident_id)
+            awaiting = investigating.model_copy(
+                update={
+                    "status": "awaiting_decision",
+                    "investigation_result": result,
+                    "decision_token_hash": hash_token(token),
+                    "decision_expires_at": self._clock.now() + DECISION_TOKEN_TTL,
+                }
             )
+            if not self._required_store.update(awaiting, expected_status="investigating"):
+                return
         except Exception as error:
             # The type only: an exception's message may carry a response body or a value from the Alert.
             logger.warning("Investigation of Incident %s failed: %s", incident_id, type(error).__name__)
             self._fail(investigating, f"The Investigation failed with {type(error).__name__}.")
+            return
+        links.notify(result, token)
 
     def time_out_investigation(self, incident_id: str, timeout_seconds: float) -> None:
         """Fail an Investigation still running after `timeout_seconds`; its late result is then discarded."""
@@ -97,6 +126,75 @@ class IncidentService:
 
     def get_incident(self, incident_id: str) -> Incident | None:
         return self._required_store.get(incident_id)
+
+    def decision_view(self, token: str) -> InvestigationResult:
+        """What the decision page shows for a token that may still be used. Read-only: link previews fetch it."""
+        incident = self._awaiting_decision(token)
+        if incident.investigation_result is None:
+            raise UnknownDecisionLink("No Proposal awaits a Decision at this link.")
+        return incident.investigation_result
+
+    def approve(self, token: str, action: Action) -> Decision:
+        """Record an approved Decision with its Action; the Incident moves to `acting`. The token is used up."""
+        incident = self._deciding(token)
+        result = incident.investigation_result
+        if action == "pull_request" and (result is None or not result.proposal.action_options.pull_request_allowed):
+            raise ActionNotAllowed("A Pull Request is not allowed for this Proposal; open an Issue or reject it.")
+        return self._decide(incident, Decision.approved(action, self._clock.now()))
+
+    def reject(self, token: str) -> Decision:
+        """Record a rejected Decision; the Incident ends `rejected` and nothing is written to the code host."""
+        return self._decide(self._deciding(token), Decision.rejected(self._clock.now()))
+
+    def expire_overdue_decisions(self) -> list[str]:
+        """End every Incident whose decision link expired unused as `expired` (counted as rejected); return them."""
+        expired = []
+        for incident in self._required_store.with_status("awaiting_decision"):
+            if self._overdue(incident) and self._expire(incident):
+                expired.append(incident.incident_id)
+        return expired
+
+    def _decide(self, incident: Incident, decision: Decision) -> Decision:
+        decided = incident.model_copy(update={"status": decision.incident_status, "decision": decision})
+        # Compare-and-set: of two submissions racing on one token, only the first is recorded.
+        if not self._required_store.update(decided, expected_status="awaiting_decision"):
+            raise AlreadyDecided("A Decision on this Proposal was already submitted.")
+        return decision
+
+    def _deciding(self, token: str) -> Incident:
+        """The Incident a submitted Decision is for; one submitted too late expires it on the spot."""
+        try:
+            return self._awaiting_decision(token)
+        except DecisionExpired:
+            incident = self._incident_for(token)
+            if incident.status == "awaiting_decision":
+                self._expire(incident)
+            raise
+
+    def _awaiting_decision(self, token: str) -> Incident:
+        """The Incident a token may still decide, without changing anything."""
+        incident = self._incident_for(token)
+        if incident.status == "expired" or (incident.status == "awaiting_decision" and self._overdue(incident)):
+            raise DecisionExpired("This decision link has expired; the Proposal counts as rejected.")
+        if incident.status != "awaiting_decision":
+            raise AlreadyDecided("A Decision on this Proposal was already submitted.")
+        return incident
+
+    def _incident_for(self, token: str) -> Incident:
+        links = self._required_decision_links
+        incident_id = links.incident_id(token)
+        incident = self._required_store.get(incident_id) if incident_id is not None else None
+        if incident is None or not links.matches(incident, token):
+            raise UnknownDecisionLink("No Proposal awaits a Decision at this link.")
+        return incident
+
+    def _overdue(self, incident: Incident) -> bool:
+        expires_at = incident.decision_expires_at
+        return expires_at is not None and self._clock.now() >= expires_at
+
+    def _expire(self, incident: Incident) -> bool:
+        expired = incident.model_copy(update={"status": "expired"})
+        return self._required_store.update(expired, expected_status="awaiting_decision")
 
     def _fail(self, incident: Incident, reason: str) -> None:
         failed = incident.model_copy(update={"status": "failed", "failure_reason": reason})
@@ -123,6 +221,12 @@ class IncidentService:
         if self._incident_store is None:
             raise RuntimeError("This IncidentService was built without an IncidentStore.")
         return self._incident_store
+
+    @property
+    def _required_decision_links(self) -> DecisionLinks:
+        if self._decision_links is None:
+            raise RuntimeError("This IncidentService was built without DecisionLinks.")
+        return self._decision_links
 
     @property
     def _required_orchestrator(self) -> Orchestrator:

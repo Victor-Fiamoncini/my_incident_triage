@@ -1,10 +1,12 @@
 """The Incident record: one per `incident_id`, moving through Incident Status."""
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
 from .code_reading import CodeReading
+from .decision import Decision
 from .proposal import Proposal
 from .sanitizer import SanitizedIncident
 from .triage import Severity
@@ -36,3 +38,7 @@ class Incident(BaseModel):
     sanitized_incident: SanitizedIncident
     investigation_result: InvestigationResult | None = None
     failure_reason: str | None = None
+    decision_token_hash: str | None = None
+    """The SHA-256 of the decision link's token; the token itself is only ever sent to the maintainer."""
+    decision_expires_at: datetime | None = None
+    decision: Decision | None = None

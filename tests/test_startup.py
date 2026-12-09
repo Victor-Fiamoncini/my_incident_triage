@@ -10,9 +10,12 @@ from incident_triage.config import (
     ConfigurationError,
     code_host_from_environment,
     language_model_from_environment,
+    notifier_from_environment,
     target_repositories_from_environment,
 )
+from incident_triage.discord import DiscordNotifier
 from incident_triage.github import GitHubCodeHost
+from incident_triage.notifier import LogNotifier
 
 AWS_ENV_VARS = [
     "AWS_ACCESS_KEY_ID",
@@ -178,6 +181,9 @@ def credentials_without_webhook_secret(
     monkeypatch.setenv("ALLOWED_REPOSITORIES", "Victor-Fiamoncini/my_linktree")
     monkeypatch.setenv("INCIDENT_DATABASE", str(tmp_path / "incidents.sqlite3"))
     monkeypatch.delenv("CUSTOM_WEBHOOK_SECRET", raising=False)
+    monkeypatch.setenv("DECISION_TOKEN_SECRET", "decision-token-secret")
+    monkeypatch.delenv("PUBLIC_URL", raising=False)
+    monkeypatch.delenv("DISCORD_WEBHOOK_URL", raising=False)
 
 
 @pytest.mark.usefixtures("credentials_without_webhook_secret")
@@ -195,6 +201,35 @@ def test_http_api_is_built_when_configuration_is_complete(monkeypatch: pytest.Mo
     api.app_from_environment()
 
     assert (tmp_path / "incidents.sqlite3").exists()
+
+
+@pytest.mark.usefixtures("credentials_without_webhook_secret")
+def test_http_api_refuses_to_start_without_the_decision_token_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CUSTOM_WEBHOOK_SECRET", "webhook-secret")
+    monkeypatch.setenv("DECISION_TOKEN_SECRET", " ")
+
+    with pytest.raises(ConfigurationError, match="DECISION_TOKEN_SECRET"):
+        api.app_from_environment()
+
+
+@pytest.mark.usefixtures("credentials_without_webhook_secret")
+@pytest.mark.parametrize("value", ["triage.example.test", "ftp://triage.example.test"])
+def test_public_url_must_be_an_http_url(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv("CUSTOM_WEBHOOK_SECRET", "webhook-secret")
+    monkeypatch.setenv("PUBLIC_URL", value)
+
+    with pytest.raises(ConfigurationError, match="PUBLIC_URL"):
+        api.app_from_environment()
+
+
+def test_notifications_go_to_discord_when_its_webhook_is_configured() -> None:
+    notifier = notifier_from_environment({"DISCORD_WEBHOOK_URL": "https://discord.com/api/webhooks/1/abc"})
+
+    assert isinstance(notifier, DiscordNotifier)
+
+
+def test_notifications_go_to_the_log_without_a_discord_webhook() -> None:
+    assert isinstance(notifier_from_environment({"DISCORD_WEBHOOK_URL": " "}), LogNotifier)
 
 
 @pytest.mark.usefixtures("credentials_without_webhook_secret")

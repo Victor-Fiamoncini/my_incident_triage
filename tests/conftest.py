@@ -13,18 +13,22 @@ import pytest
 from fastapi.testclient import TestClient
 
 from incident_triage import api, cli
+from incident_triage.clock import Clock
 from incident_triage.code_host import CodeHost
 from incident_triage.custom_webhook import SIGNATURE_HEADER
 from incident_triage.incident_store import IncidentStore
 from incident_triage.language_model import LanguageModel
+from incident_triage.notifier import Notifier
 from incident_triage.sqlite_incident_store import SqliteIncidentStore
 from incident_triage.target_repositories import TargetRepositories
 
-from .fakes import InMemoryCodeHost
+from .fakes import InMemoryCodeHost, ManualClock, RecordingNotifier
 
 TARGET_REPOSITORY = "Victor-Fiamoncini/my_linktree"
 TARGET_REPOSITORIES = TargetRepositories([TARGET_REPOSITORY])
 WEBHOOK_SECRET = "custom-webhook-test-secret"
+DECISION_TOKEN_SECRET = "decision-token-test-secret"
+PUBLIC_URL = "https://triage.example.test"
 
 
 def sample_alert(**overrides: Any) -> dict[str, Any]:
@@ -100,6 +104,9 @@ def post_alert(tmp_path: Path) -> PostAlert:
             target_repositories=TARGET_REPOSITORIES,
             incident_store=SqliteIncidentStore(tmp_path / "incidents.sqlite3"),
             webhook_secret=WEBHOOK_SECRET,
+            notifier=RecordingNotifier(),
+            decision_token_secret=DECISION_TOKEN_SECRET,
+            public_url=PUBLIC_URL,
         )
         raw = alert if isinstance(alert, str) else json.dumps(alert)
         with TestClient(app) as client:
@@ -116,6 +123,9 @@ def serve(
     timeout_seconds: float = 300,
     wrap_store: Callable[[IncidentStore], IncidentStore] | None = None,
     max_concurrent_investigations: int = 2,
+    notifier: Notifier | None = None,
+    clock: Clock | None = None,
+    expiry_sweep_seconds: float = 60,
 ) -> Iterator[TestClient]:
     """Serve the HTTP API on the real SQLite store at `database`; leaving waits for background Investigations."""
     store: IncidentStore = SqliteIncidentStore(database)
@@ -127,6 +137,11 @@ def serve(
         webhook_secret=WEBHOOK_SECRET,
         timeout_seconds=timeout_seconds,
         max_concurrent_investigations=max_concurrent_investigations,
+        notifier=notifier if notifier is not None else RecordingNotifier(),
+        clock=clock if clock is not None else ManualClock(),
+        decision_token_secret=DECISION_TOKEN_SECRET,
+        public_url=PUBLIC_URL,
+        expiry_sweep_seconds=expiry_sweep_seconds,
     )
     with TestClient(app) as client:
         yield client

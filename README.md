@@ -63,10 +63,11 @@ The CLI and the HTTP API refuse to start when Bedrock credentials, the region, `
 
 ### Receive Alerts over HTTP
 
-The HTTP API needs the CLI's environment plus the secret `custom_webhook` Alerts are signed with. It refuses to start without it:
+The HTTP API needs the CLI's environment plus the secret `custom_webhook` Alerts are signed with and the secret decision links are signed with. It refuses to start without either:
 
 ```sh
 export CUSTOM_WEBHOOK_SECRET=...            # shared with the Rails error subscriber
+export DECISION_TOKEN_SECRET=...            # signs decision links; known only to this service
 uv run uvicorn --factory incident_triage.api:app_from_environment   # listens on 127.0.0.1:8000
 ```
 
@@ -75,6 +76,8 @@ uv run uvicorn --factory incident_triage.api:app_from_environment   # listens on
 | `INCIDENT_DATABASE` | `incidents.sqlite3` | SQLite file where Incidents are kept |
 | `TIMEOUT_SECONDS` | `300` | How long an Investigation may run before its Incident is `failed` |
 | `MAX_CONCURRENT_INVESTIGATIONS` | `2` | Investigations run at once; later Incidents wait as `received`, and their timeout starts with their turn |
+| `PUBLIC_URL` | `http://127.0.0.1:8000` | Where the maintainer reaches this service; decision links start with it |
+| `DISCORD_WEBHOOK_URL` | (unset) | Discord webhook that receives notifications; unset, they are logged instead |
 
 `POST /alerts/custom_webhook` takes a canonical Alert signed with an `X-Signature-256: sha256=<hex>` header, where `<hex>` is the HMAC-SHA256 of the raw body under `CUSTOM_WEBHOOK_SECRET`:
 
@@ -85,6 +88,18 @@ curl -s -X POST localhost:8000/alerts/custom_webhook -H 'Content-Type: applicati
 ```
 
 It answers `202` with `{"incident_id", "status", "duplicate"}` and does not wait for the Investigation. The Alert becomes an Incident, stored with its sanitized fields only, whose Investigation runs in the background. Its Incident Status goes from `received` to `investigating`, then to `awaiting_decision` with the Proposal. If the Investigation raises, or runs longer than `TIMEOUT_SECONDS`, it goes to `failed` with a reason instead. A timed-out Investigation cannot be stopped locally: its thread runs to the end and its result is discarded. Follow it with `GET /incidents/<incident_id>`. A redelivered Alert (an `incident_id` already known) is acknowledged with `"duplicate": true` and the Incident's current status, and starts no second Investigation. A missing or wrong signature gets `401`, a repository outside `ALLOWED_REPOSITORIES` gets `403`, and a malformed Alert gets `422`. In all three cases nothing is stored.
+
+### Decide on a Proposal
+
+When an Incident reaches `awaiting_decision`, the maintainer is notified with the summary, Severity, confidence and a decision link, `<PUBLIC_URL>/decisions/<token>`. The notification goes to Discord when `DISCORD_WEBHOOK_URL` is set. Otherwise it is logged under `incident_triage.notifications`, and that log line holds the live link, so keep the log as private as the link. The token is signed with `DECISION_TOKEN_SECRET`, expires after 72 hours and can be used once; the service stores only its SHA-256. If the notification fails, the failure is logged and the Proposal keeps awaiting its Decision until it expires.
+
+Opening the link (`GET`) shows the root cause, explanation, the Critic's verdict and the diff, with **Open Pull Request**, **Open Issue** and **Reject**. The Action rule picks the default, and **Open Pull Request** is disabled without an applicable, Critic-approved patch. Opening the page changes nothing, so link previews are harmless. Only the page's `POST` (`decision=approve` with `action=issue|pull_request`, or `decision=reject`) records the Decision:
+
+- approved: the Incident moves to `acting` with the Decision and its Action (performing the Action comes in a later slice);
+- rejected: the Incident ends `rejected`;
+- not decided within 72 hours: the Incident ends `expired`, which counts as rejected. The server checks for overdue Decisions when it starts and every minute after, so this happens even if the link is never opened. A submission after the expiry also expires the Incident at once.
+
+Neither rejection nor expiry calls GitHub. An expired link answers `410`, a second submission gets `409`, a Pull Request that is not allowed gets `422`, and a forged, altered or unknown link gets `404`.
 
 ### Investigate an Alert synchronously over HTTP
 
