@@ -13,7 +13,7 @@ from incident_triage.diagnose import ProposalAnswer, SuggestedTest
 from incident_triage.incident import Incident, IncidentStatus
 from incident_triage.incident_store import IncidentStore
 from incident_triage.language_model import LanguageModel
-from incident_triage.notifier import ProposalNotification
+from incident_triage.notifier import ActionFailedNotification, ProposalNotification
 from incident_triage.triage import TriageAssessment
 
 
@@ -129,14 +129,23 @@ class RecordedSearch:
     query: str
 
 
+@dataclass(frozen=True)
+class RecordedIssue:
+    repository: str
+    title: str
+    body: str
+    url: str
+
+
 @dataclass
 class InMemoryCodeHost:
-    """A read-only `CodeHost` holding one tree of files per Ref; records every read and search."""
+    """A `CodeHost` holding one tree of files per Ref; records every read, search and Issue opened."""
 
     trees: dict[str, dict[str, str]] = field(default_factory=dict)
     default_branch: str = "master"
     reads: list[RecordedRead] = field(default_factory=list)
     searches: list[RecordedSearch] = field(default_factory=list)
+    issues: list[RecordedIssue] = field(default_factory=list)
 
     def get_default_branch(self, repository: str) -> str:
         return self.default_branch
@@ -152,6 +161,11 @@ class InMemoryCodeHost:
         self.searches.append(RecordedSearch(repository=repository, query=query))
         files = self.trees.get(self.default_branch, {})
         return sorted(path for path, content in files.items() if query in content)
+
+    def open_issue(self, repository: str, title: str, body: str) -> str:
+        url = f"https://github.com/{repository}/issues/{len(self.issues) + 1}"
+        self.issues.append(RecordedIssue(repository=repository, title=title, body=body, url=url))
+        return url
 
 
 CRITIC_APPROVES = CriticReview(approved_by_critic=True, issues=[])
@@ -200,6 +214,10 @@ class RecordingNotifier:
     """A `Notifier` that records every notification instead of sending it."""
 
     notifications: list[ProposalNotification] = field(default_factory=list)
+    failures: list[ActionFailedNotification] = field(default_factory=list)
 
     def proposal_ready(self, notification: ProposalNotification) -> None:
         self.notifications.append(notification)
+
+    def action_failed(self, notification: ActionFailedNotification) -> None:
+        self.failures.append(notification)

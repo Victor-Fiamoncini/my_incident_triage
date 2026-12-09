@@ -1,4 +1,4 @@
-"""GitHub REST adapter for the read side of the `CodeHost` port, authenticated with a fine-grained PAT."""
+"""GitHub REST adapter for the `CodeHost` port, authenticated with a fine-grained PAT."""
 
 from typing import Any
 from urllib.parse import quote
@@ -57,6 +57,11 @@ class GitHubCodeHost:
             return []  # Code search is a last resort: a rate limit must not fail the Investigation.
         _raise_for_status(response)
         return [item["path"] for item in response.json()["items"]]
+
+    def open_issue(self, repository: str, title: str, body: str) -> str:
+        response = self._client.post(f"/repos/{repository}/issues", json={"title": title, "body": body})
+        _raise_for_status(response)
+        return str(response.json()["html_url"])
 
     def _get_json(self, url: str, params: dict[str, str] | None = None) -> Any:
         response = self._client.get(url, params=params)

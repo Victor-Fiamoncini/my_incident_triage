@@ -74,6 +74,7 @@ def create_app(
 ) -> FastAPI:
     orchestrator = LocalOrchestrator(
         investigate=lambda incident_id: service.run_investigation(incident_id),
+        act=lambda incident_id: service.run_action(incident_id),
         time_out=lambda incident_id: service.time_out_investigation(incident_id, timeout_seconds),
         timeout_seconds=timeout_seconds,
         max_concurrent=max_concurrent_investigations,
@@ -87,6 +88,7 @@ def create_app(
         decision_links=DecisionLinks(
             notifier=notifier, tokens=DecisionTokens(decision_token_secret), public_url=public_url
         ),
+        notifier=notifier,
         clock=clock,
     )
 

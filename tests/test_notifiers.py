@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from incident_triage.discord import DiscordError, DiscordNotifier
-from incident_triage.notifier import LogNotifier, ProposalNotification
+from incident_triage.notifier import ActionFailedNotification, LogNotifier, ProposalNotification
 
 WEBHOOK_URL = "https://discord.com/api/webhooks/123/webhook-token-secret"
 NOTIFICATION = ProposalNotification(
@@ -17,6 +17,7 @@ NOTIFICATION = ProposalNotification(
     confidence_score=0.8,
     decision_url="https://triage.example.test/decisions/abc.def.ghi",
 )
+FAILURE = ActionFailedNotification(incident_id="inc-001", failure_reason="The Issue could not be opened: GitHubError.")
 
 
 def test_discord_receives_summary_severity_confidence_and_link_without_mentions() -> None:
@@ -66,4 +67,35 @@ def test_log_notifier_writes_one_structured_record(caplog: pytest.LogCaptureFixt
         "severity": "high",
         "confidence_score": 0.8,
         "decision_url": "https://triage.example.test/decisions/abc.def.ghi",
+    }
+
+
+def test_discord_receives_a_failed_action_without_mentions() -> None:
+    requests: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(204)
+
+    DiscordNotifier(webhook_url=WEBHOOK_URL, transport=httpx.MockTransport(respond)).action_failed(FAILURE)
+
+    [request] = requests
+    assert json.loads(request.content) == {
+        "content": "**Action failed for Incident inc-001**\n"
+        "The Issue could not be opened: GitHubError.\n"
+        "It will not be retried.",
+        "allowed_mentions": {"parse": []},
+    }
+
+
+def test_log_notifier_writes_a_failed_action_as_a_warning(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.INFO, logger="incident_triage.notifications"):
+        LogNotifier().action_failed(FAILURE)
+
+    [record] = caplog.records
+    assert record.levelno == logging.WARNING
+    assert record.getMessage() == "Action for Incident inc-001 failed: The Issue could not be opened: GitHubError."
+    assert record.__dict__["notification"] == {
+        "incident_id": "inc-001",
+        "failure_reason": "The Issue could not be opened: GitHubError.",
     }

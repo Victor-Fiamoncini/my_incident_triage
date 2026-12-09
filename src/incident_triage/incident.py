@@ -42,3 +42,7 @@ class Incident(BaseModel):
     """The SHA-256 of the decision link's token; the token itself is only ever sent to the maintainer."""
     decision_expires_at: datetime | None = None
     decision: Decision | None = None
+    github_output: str | None = None
+    """The URL of the Issue or Pull Request the Action opened."""
+    masked_at_publish: bool = False
+    """Whether publish-time sanitization masked anything in the text the Action sent to the code host."""

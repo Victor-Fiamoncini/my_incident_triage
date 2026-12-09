@@ -1,5 +1,6 @@
 """The GitHub REST adapter for `CodeHost`, against recorded HTTP responses (secondary seam)."""
 
+import json
 from collections.abc import Callable
 
 import httpx
@@ -150,3 +151,33 @@ def test_a_rate_limited_code_search_finds_nothing_instead_of_failing(status: int
     )
 
     assert code_host.search_code(REPOSITORY, "display_name") == []
+
+
+def test_open_issue_posts_title_and_body_and_returns_the_issue_url() -> None:
+    seen: list[httpx.Request] = []
+    code_host = host(
+        {
+            f"POST /repos/{REPOSITORY}/issues": respond(
+                201, {"number": 7, "html_url": f"https://github.com/{REPOSITORY}/issues/7"}
+            )
+        },
+        seen,
+    )
+
+    url = code_host.open_issue(REPOSITORY, "Incident inc-001: nil profile", "## Root cause\n\nnil")
+
+    assert url == f"https://github.com/{REPOSITORY}/issues/7"
+    [request] = seen
+    assert json.loads(request.content) == {"title": "Incident inc-001: nil profile", "body": "## Root cause\n\nnil"}
+    assert request.headers["Authorization"] == f"Bearer {TOKEN}"
+
+
+def test_a_refused_issue_raises_without_echoing_the_response_or_the_text() -> None:
+    code_host = host(
+        {f"POST /repos/{REPOSITORY}/issues": respond(410, {"message": "Issues are disabled for this repo"})}
+    )
+
+    with pytest.raises(GitHubError) as raised:
+        code_host.open_issue(REPOSITORY, "Incident inc-001", "body text")
+
+    assert str(raised.value) == f"GitHub answered 410 to POST /repos/{REPOSITORY}/issues"

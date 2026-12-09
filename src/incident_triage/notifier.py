@@ -1,5 +1,5 @@
-"""The `Notifier` port, which tells the maintainer a Proposal awaits their Decision, and its structured-log adapter
-for local use (the Discord adapter is in `discord.py`)."""
+"""The `Notifier` port, which tells the maintainer a Proposal awaits their Decision or an Action failed, and its
+structured-log adapter for local use (the Discord adapter is in `discord.py`)."""
 
 import logging
 from typing import Protocol
@@ -33,8 +33,19 @@ class ProposalNotification(BaseModel):
         )
 
 
+class ActionFailedNotification(BaseModel):
+    """What the maintainer learns when an approved Action failed. It is never retried, so they take it from here."""
+
+    model_config = ConfigDict(frozen=True)
+
+    incident_id: str
+    failure_reason: str
+
+
 class Notifier(Protocol):
     def proposal_ready(self, notification: ProposalNotification) -> None: ...
+
+    def action_failed(self, notification: ActionFailedNotification) -> None: ...
 
 
 class LogNotifier:
@@ -48,5 +59,13 @@ class LogNotifier:
             "Proposal for Incident %s awaits a Decision: %s",
             notification.incident_id,
             notification.decision_url,
+            extra={"notification": notification.model_dump()},
+        )
+
+    def action_failed(self, notification: ActionFailedNotification) -> None:
+        self._logger.warning(
+            "Action for Incident %s failed: %s",
+            notification.incident_id,
+            notification.failure_reason,
             extra={"notification": notification.model_dump()},
         )

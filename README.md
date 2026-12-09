@@ -95,7 +95,7 @@ When an Incident reaches `awaiting_decision`, the maintainer is notified with th
 
 Opening the link (`GET`) shows the root cause, explanation, the Critic's verdict and the diff, with **Open Pull Request**, **Open Issue** and **Reject**. The Action rule picks the default, and **Open Pull Request** is disabled without an applicable, Critic-approved patch. Opening the page changes nothing, so link previews are harmless. Only the page's `POST` (`decision=approve` with `action=issue|pull_request`, or `decision=reject`) records the Decision:
 
-- approved: the Incident moves to `acting` with the Decision and its Action (performing the Action comes in a later slice);
+- approved: the Incident moves to `acting` with the Decision and its Action, which runs in the background. **Open Issue** opens a detailed technical Issue on the Target Repository (summary, Severity, root cause, explanation, confidence, Critic notes, the diff if any and the suggested test); the Incident ends `completed` with the Issue's URL as `github_output`. The title and body go through the sanitizer immediately before publishing, and `masked_at_publish` records whether it masked anything. If GitHub refuses, the Incident ends `failed` with a `failure_reason` and the maintainer is notified; the Action is never retried. (Opening a Pull Request comes in a later slice: such an Incident stays `acting`.);
 - rejected: the Incident ends `rejected`;
 - not decided within 72 hours: the Incident ends `expired`, which counts as rejected. The server checks for overdue Decisions when it starts and every minute after, so this happens even if the link is never opened. A submission after the expiry also expires the Incident at once.
 
