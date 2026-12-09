@@ -20,7 +20,9 @@ from .decision_links import DecisionLinks
 from .incident import Incident, IncidentStatus, InvestigationResult
 from .incident_store import IncidentStore
 from .investigation import build_investigation_graph
+from .issue import issue_text
 from .language_model import LanguageModel
+from .notifier import ActionFailedNotification, Notifier
 from .orchestrator import Orchestrator
 from .proposal import Action
 from .sanitizer import SanitizedIncident, sanitize
@@ -47,7 +49,8 @@ class Receipt(BaseModel):
 
 class IncidentService:
     """The core. Synchronous Investigations need only the model, the code host and the Target Repositories; the
-    Incident lifecycle also needs an `IncidentStore`, an `Orchestrator` and `DecisionLinks`."""
+    Incident lifecycle also needs an `IncidentStore`, an `Orchestrator` and `DecisionLinks`, and Actions a
+    `Notifier`."""
 
     def __init__(
         self,
@@ -58,13 +61,16 @@ class IncidentService:
         incident_store: IncidentStore | None = None,
         orchestrator: Orchestrator | None = None,
         decision_links: DecisionLinks | None = None,
+        notifier: Notifier | None = None,
         clock: Clock | None = None,
     ) -> None:
         self._graph = build_investigation_graph(language_model, code_host)
+        self._code_host = code_host
         self._target_repositories = target_repositories
         self._incident_store = incident_store
         self._orchestrator = orchestrator
         self._decision_links = decision_links
+        self._notifier = notifier
         self._clock = clock if clock is not None else SystemClock()
 
     def investigate_alert(self, alert: Alert) -> InvestigationResult:
@@ -135,12 +141,42 @@ class IncidentService:
         return incident.investigation_result
 
     def approve(self, token: str, action: Action) -> Decision:
-        """Record an approved Decision with its Action; the Incident moves to `acting`. The token is used up."""
+        """Record an approved Decision with its Action; the Incident moves to `acting` and the Action starts in the
+        background. The token is used up."""
         incident = self._deciding(token)
         result = incident.investigation_result
         if action == "pull_request" and (result is None or not result.proposal.action_options.pull_request_allowed):
             raise ActionNotAllowed("A Pull Request is not allowed for this Proposal; open an Issue or reject it.")
-        return self._decide(incident, Decision.approved(action, self._clock.now()))
+        decision = self._decide(incident, Decision.approved(action, self._clock.now()))
+        self._required_orchestrator.start_action(incident.incident_id)
+        return decision
+
+    def run_action(self, incident_id: str) -> None:
+        """Carry out the approved Action of an `acting` Incident once, and leave it `completed` with the URL of what
+        was opened, or `failed` with the maintainer notified. Never retried: a GitHub write is not repeated blindly.
+
+        Every text sent to the code host is sanitized immediately before publishing.
+        """
+        incident = self._required_store.get(incident_id)
+        if incident is None or incident.status != "acting" or incident.investigation_result is None:
+            return
+        if incident.decision is None or incident.decision.action != "issue":
+            return  # Pull Requests are not opened yet.
+        acted = incident
+        try:
+            text = issue_text(incident.investigation_result)
+            published = text.sanitized()
+            acted = incident.model_copy(update={"masked_at_publish": text.needs_masking})
+            url = self._code_host.open_issue(incident.sanitized_incident.repository, published.title, published.body)
+        except Exception as error:
+            # The type only: an exception's message may carry a response body or a credential.
+            logger.warning("The Action for Incident %s failed: %s", incident_id, type(error).__name__)
+            reason = f"The Issue could not be opened: {type(error).__name__}."
+            if self._fail(acted, reason):
+                self._notify_action_failed(ActionFailedNotification(incident_id=incident_id, failure_reason=reason))
+            return
+        completed = acted.model_copy(update={"status": "completed", "github_output": url})
+        self._required_store.update(completed, expected_status="acting")
 
     def reject(self, token: str) -> Decision:
         """Record a rejected Decision; the Incident ends `rejected` and nothing is written to the code host."""
@@ -196,11 +232,24 @@ class IncidentService:
         expired = incident.model_copy(update={"status": "expired"})
         return self._required_store.update(expired, expected_status="awaiting_decision")
 
-    def _fail(self, incident: Incident, reason: str) -> None:
+    def _fail(self, incident: Incident, reason: str) -> bool:
+        """Mark a running Incident `failed`; return whether it was still running."""
         failed = incident.model_copy(update={"status": "failed", "failure_reason": reason})
-        for expected in ("received", "investigating"):
+        expected: IncidentStatus
+        for expected in ("received", "investigating", "acting"):
             if self._required_store.update(failed, expected_status=expected):
-                return
+                return True
+        return False
+
+    def _notify_action_failed(self, notification: ActionFailedNotification) -> None:
+        """A failure to notify is logged: the Incident already records why its Action failed."""
+        if self._notifier is None:
+            return
+        try:
+            self._notifier.action_failed(notification)
+        except Exception as error:
+            # The type only: the message may carry the webhook URL, itself a credential.
+            logger.warning("Notifying Incident %s failed: %s", notification.incident_id, type(error).__name__)
 
     def _investigate(self, incident: SanitizedIncident) -> InvestigationResult:
         final_state = self._graph.invoke({"incident": incident, "iteration_count": 0})

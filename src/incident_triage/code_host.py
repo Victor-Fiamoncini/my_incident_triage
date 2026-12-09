@@ -1,4 +1,5 @@
-"""The `CodeHost` port, read side: what the Investigation may ask of the Target Repository's host."""
+"""The `CodeHost` port: what the Investigation may read from the Target Repository's host, and what an Action may
+write there after an approved Decision. No merge operation exists on the port."""
 
 from typing import Protocol
 
@@ -18,4 +19,8 @@ class CodeHost(Protocol):
 
     def search_code(self, repository: str, query: str) -> list[str]:
         """Paths of files matching `query`. Searches the default branch only."""
+        ...
+
+    def open_issue(self, repository: str, title: str, body: str) -> str:
+        """Open an Issue and return its URL. `title` and `body` must already be sanitized."""
         ...

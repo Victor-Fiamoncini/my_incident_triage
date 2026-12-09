@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from incident_triage.critic import CriticReview
 from incident_triage.decision import DecisionTokens
-from incident_triage.notifier import ProposalNotification
+from incident_triage.notifier import ActionFailedNotification, ProposalNotification
 from incident_triage.triage import TriageAssessment
 
 from .conftest import DECISION_TOKEN_SECRET, PUBLIC_URL, deliver, serve, wait_for_status
@@ -112,11 +112,10 @@ def test_a_second_submission_is_refused_and_the_first_decision_stands(tmp_path: 
         c.post(path, data={"decision": "approve", "action": "issue"})
         second = c.post(path, data={"decision": "reject"})
         page = c.get(path)
-        incident = c.get("/incidents/inc-001").json()
+        incident = wait_for_status(c, "inc-001", "completed")
 
     assert second.status_code == 409
     assert page.status_code == 409
-    assert incident["status"] == "acting"
     assert incident["decision"]["action"] == "issue"
 
 
@@ -325,6 +324,9 @@ def test_only_the_tokens_hash_is_stored(tmp_path: Path) -> None:
 
 class UnreachableNotifier:
     def proposal_ready(self, notification: ProposalNotification) -> None:
+        raise ConnectionError("discord.com unreachable")
+
+    def action_failed(self, notification: ActionFailedNotification) -> None:
         raise ConnectionError("discord.com unreachable")
 
 

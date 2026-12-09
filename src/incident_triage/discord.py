@@ -2,7 +2,7 @@
 
 import httpx
 
-from .notifier import ProposalNotification
+from .notifier import ActionFailedNotification, ProposalNotification
 
 
 class DiscordError(Exception):
@@ -23,7 +23,18 @@ class DiscordNotifier:
             f"{notification.summary}\n"
             f"Decide: <{notification.decision_url}>"
         )
-        # No mentions: the summary is model-written. The angle brackets keep Discord from previewing the link.
+        # The angle brackets keep Discord from previewing the link.
+        self._post(content)
+
+    def action_failed(self, notification: ActionFailedNotification) -> None:
+        self._post(
+            f"**Action failed for Incident {notification.incident_id}**\n"
+            f"{notification.failure_reason}\n"
+            "It will not be retried."
+        )
+
+    def _post(self, content: str) -> None:
+        # No mentions: notifications carry model-written text.
         response = self._client.post(self._webhook_url, json={"content": content, "allowed_mentions": {"parse": []}})
         if not response.is_success:
             # Never the URL: a Discord webhook URL is itself the credential.
