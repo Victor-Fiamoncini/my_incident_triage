@@ -5,6 +5,7 @@ Serve it with `uvicorn --factory incident_triage.api:app_from_environment` (bind
 """
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
@@ -16,7 +17,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import ValidationError
 
 from .alert import Alert
-from .clock import Clock, SystemClock
+from .clock import Clock
 from .code_host import CodeHost
 from .config import (
     code_host_from_environment,
@@ -31,26 +32,29 @@ from .config import (
     webhook_secret_from_environment,
 )
 from .custom_webhook import InvalidSignature, parse_alert, verify_signature
-from .decision import DecisionTokens
+from .decision import (
+    ActionNotAllowed,
+    AlreadyDecided,
+    DecisionExpired,
+    DecisionTokens,
+    DecisionUnavailable,
+    UnknownDecisionLink,
+)
+from .decision_links import DecisionLinks
 from .decision_page import render_decision_page, render_decision_recorded
 from .incident import Incident
 from .incident_store import IncidentStore
 from .language_model import LanguageModel
 from .notifier import Notifier
 from .orchestrator import MAX_CONCURRENT_INVESTIGATIONS, TIMEOUT_SECONDS, LocalOrchestrator
-from .proposal import Action
-from .service import (
-    ActionNotAllowed,
-    AlreadyDecided,
-    DecisionExpired,
-    DecisionLinks,
-    IncidentService,
-    InvestigationResult,
-    NotATargetRepository,
-    Receipt,
-    UnknownDecisionLink,
-)
+from .proposal import parse_action
+from .service import IncidentService, InvestigationResult, NotATargetRepository, Receipt
 from .target_repositories import TargetRepositories
+
+logger = logging.getLogger(__name__)
+
+EXPIRY_SWEEP_SECONDS = 60
+"""How often the local server expires decision links that were never used."""
 
 
 def create_app(
@@ -66,6 +70,7 @@ def create_app(
     clock: Clock | None = None,
     timeout_seconds: float = TIMEOUT_SECONDS,
     max_concurrent_investigations: int = MAX_CONCURRENT_INVESTIGATIONS,
+    expiry_sweep_seconds: float = EXPIRY_SWEEP_SECONDS,
 ) -> FastAPI:
     orchestrator = LocalOrchestrator(
         investigate=lambda incident_id: service.run_investigation(incident_id),
@@ -82,13 +87,26 @@ def create_app(
         decision_links=DecisionLinks(
             notifier=notifier, tokens=DecisionTokens(decision_token_secret), public_url=public_url
         ),
-        clock=clock if clock is not None else SystemClock(),
+        clock=clock,
     )
+
+    async def expire_overdue_decisions() -> None:
+        """At startup, then every `expiry_sweep_seconds`: links that expired unused count as rejected."""
+        while True:
+            try:
+                await asyncio.to_thread(service.expire_overdue_decisions)
+            except Exception as error:
+                logger.warning("Expiring overdue Decisions failed: %s", type(error).__name__)
+            await asyncio.sleep(expiry_sweep_seconds)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        yield
-        await asyncio.to_thread(orchestrator.wait)
+        sweep = asyncio.create_task(expire_overdue_decisions())
+        try:
+            yield
+        finally:
+            sweep.cancel()
+            await asyncio.to_thread(orchestrator.wait)
 
     app = FastAPI(title="Incident Triage", lifespan=lifespan)
 
@@ -137,10 +155,10 @@ def create_app(
 
     @app.get("/decisions/{token}", response_class=HTMLResponse)
     def decision_page(token: str) -> HTMLResponse:
-        """Read-only: link previews may fetch it, so it never records anything but an expiry."""
+        """Read-only: link previews may fetch it, so it never changes anything."""
         try:
             result = service.decision_view(token)
-        except (UnknownDecisionLink, DecisionExpired, AlreadyDecided) as error:
+        except DecisionUnavailable as error:
             raise decision_refusal(error) from error
         return HTMLResponse(render_decision_page(result), headers=NO_STORE)
 
@@ -149,7 +167,7 @@ def create_app(
         """Record the Decision posted by the decision page's form: `decision=approve&action=issue|pull_request`
         or `decision=reject`."""
         form = parse_qs((await request.body()).decode("utf-8", errors="replace"))
-        choice, action = _single(form, "decision"), ACTIONS.get(_single(form, "action") or "")
+        choice, action = _single(form, "decision"), parse_action(_single(form, "action"))
         try:
             if choice == "reject":
                 decision = await asyncio.to_thread(service.reject, token)
@@ -160,7 +178,7 @@ def create_app(
                     status.HTTP_422_UNPROCESSABLE_CONTENT,
                     "Submit decision=reject, or decision=approve with action=issue or action=pull_request.",
                 )
-        except (UnknownDecisionLink, DecisionExpired, AlreadyDecided) as error:
+        except DecisionUnavailable as error:
             raise decision_refusal(error) from error
         except ActionNotAllowed as error:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error), headers=NO_STORE) from error
@@ -174,18 +192,19 @@ def _single(form: dict[str, list[str]], field: str) -> str | None:
     return values[0] if len(values) == 1 else None
 
 
-ACTIONS: dict[str, Action] = {"issue": "issue", "pull_request": "pull_request"}
 NO_STORE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 
 
-def decision_refusal(error: UnknownDecisionLink | DecisionExpired | AlreadyDecided) -> HTTPException:
+REFUSAL_STATUS: dict[type[DecisionUnavailable], int] = {
+    UnknownDecisionLink: status.HTTP_404_NOT_FOUND,
+    DecisionExpired: status.HTTP_410_GONE,
+    AlreadyDecided: status.HTTP_409_CONFLICT,
+}
+
+
+def decision_refusal(error: DecisionUnavailable) -> HTTPException:
     """Why a decision link cannot be used; the message never repeats the token."""
-    code = {
-        UnknownDecisionLink: status.HTTP_404_NOT_FOUND,
-        DecisionExpired: status.HTTP_410_GONE,
-        AlreadyDecided: status.HTTP_409_CONFLICT,
-    }[type(error)]
-    return HTTPException(code, str(error), headers=NO_STORE)
+    return HTTPException(REFUSAL_STATUS[type(error)], str(error), headers=NO_STORE)
 
 
 def app_from_environment() -> FastAPI:

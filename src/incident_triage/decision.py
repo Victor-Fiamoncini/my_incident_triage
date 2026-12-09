@@ -8,7 +8,7 @@ import secrets
 from datetime import datetime, timedelta
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 
 from .proposal import Action
 
@@ -18,13 +18,52 @@ type Verdict = Literal["approved", "rejected"]
 
 
 class Decision(BaseModel):
-    """The maintainer's verdict on a Proposal: `approved` with the chosen Action, or `rejected`."""
+    """The maintainer's verdict on a Proposal: `approved` with the chosen Action, or `rejected` without one."""
 
     model_config = ConfigDict(frozen=True)
 
     verdict: Verdict
     action: Action | None = None
     decided_at: datetime
+
+    @model_validator(mode="after")
+    def _action_only_when_approved(self) -> Decision:
+        if (self.verdict == "approved") != (self.action is not None):
+            raise ValueError("an approved Decision names its Action; a rejected one names none")
+        return self
+
+    @classmethod
+    def approved(cls, action: Action, decided_at: datetime) -> Decision:
+        return cls(verdict="approved", action=action, decided_at=decided_at)
+
+    @classmethod
+    def rejected(cls, decided_at: datetime) -> Decision:
+        return cls(verdict="rejected", decided_at=decided_at)
+
+    @property
+    def incident_status(self) -> Literal["acting", "rejected"]:
+        """Where the Decision leaves its Incident: an approved one is acted on, a rejected one ends it."""
+        return "acting" if self.verdict == "approved" else "rejected"
+
+
+class DecisionUnavailable(Exception):
+    """A decision link that cannot be used (any more)."""
+
+
+class UnknownDecisionLink(DecisionUnavailable):
+    """The decision token is forged, altered or was never issued."""
+
+
+class DecisionExpired(DecisionUnavailable):
+    """The decision token expired; the Proposal counts as rejected and no Action will run."""
+
+
+class AlreadyDecided(DecisionUnavailable):
+    """The Incident is not awaiting a Decision any more: a decision token is single-use."""
+
+
+class ActionNotAllowed(Exception):
+    """The chosen Action is not allowed for this Proposal (a Pull Request without a valid, Critic-approved patch)."""
 
 
 class DecisionTokens:

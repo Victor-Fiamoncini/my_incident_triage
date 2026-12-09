@@ -102,7 +102,7 @@ def public_url_from_environment(environ: Mapping[str, str] | None = None) -> str
     url = env.get("PUBLIC_URL", "").strip() or DEFAULT_PUBLIC_URL
     if not url.startswith(("http://", "https://")):
         raise ConfigurationError("PUBLIC_URL must be an http:// or https:// URL.")
-    return url.rstrip("/")
+    return url
 
 
 def notifier_from_environment(environ: Mapping[str, str] | None = None) -> Notifier:

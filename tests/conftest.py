@@ -125,6 +125,7 @@ def serve(
     max_concurrent_investigations: int = 2,
     notifier: Notifier | None = None,
     clock: Clock | None = None,
+    expiry_sweep_seconds: float = 60,
 ) -> Iterator[TestClient]:
     """Serve the HTTP API on the real SQLite store at `database`; leaving waits for background Investigations."""
     store: IncidentStore = SqliteIncidentStore(database)
@@ -140,6 +141,7 @@ def serve(
         clock=clock if clock is not None else ManualClock(),
         decision_token_secret=DECISION_TOKEN_SECRET,
         public_url=PUBLIC_URL,
+        expiry_sweep_seconds=expiry_sweep_seconds,
     )
     with TestClient(app) as client:
         yield client

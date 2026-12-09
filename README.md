@@ -91,15 +91,15 @@ It answers `202` with `{"incident_id", "status", "duplicate"}` and does not wait
 
 ### Decide on a Proposal
 
-When an Incident reaches `awaiting_decision`, the maintainer is notified (on Discord, or in the log under `incident_triage.notifications`) with the summary, Severity, confidence and a decision link, `<PUBLIC_URL>/decisions/<token>`. The token is signed with `DECISION_TOKEN_SECRET`, expires after 72 hours and can be used once; the service stores only its SHA-256.
+When an Incident reaches `awaiting_decision`, the maintainer is notified with the summary, Severity, confidence and a decision link, `<PUBLIC_URL>/decisions/<token>`. The notification goes to Discord when `DISCORD_WEBHOOK_URL` is set. Otherwise it is logged under `incident_triage.notifications`, and that log line holds the live link, so keep the log as private as the link. The token is signed with `DECISION_TOKEN_SECRET`, expires after 72 hours and can be used once; the service stores only its SHA-256. If the notification fails, the failure is logged and the Proposal keeps awaiting its Decision until it expires.
 
-Opening the link (`GET`) shows the root cause, explanation, the Critic's verdict and the diff, with **Open Pull Request**, **Open Issue** and **Reject**. The Action rule picks the default, and **Open Pull Request** is disabled without an applicable, Critic-approved patch. Opening the page decides nothing, so link previews are harmless. Only the page's `POST` (`decision=approve` with `action=issue|pull_request`, or `decision=reject`) records the Decision:
+Opening the link (`GET`) shows the root cause, explanation, the Critic's verdict and the diff, with **Open Pull Request**, **Open Issue** and **Reject**. The Action rule picks the default, and **Open Pull Request** is disabled without an applicable, Critic-approved patch. Opening the page changes nothing, so link previews are harmless. Only the page's `POST` (`decision=approve` with `action=issue|pull_request`, or `decision=reject`) records the Decision:
 
 - approved: the Incident moves to `acting` with the Decision and its Action (performing the Action comes in a later slice);
 - rejected: the Incident ends `rejected`;
-- after 72 hours: the link answers `410` and the Incident ends `expired`, which counts as rejected.
+- not decided within 72 hours: the Incident ends `expired`, which counts as rejected. The server checks for overdue Decisions when it starts and every minute after, so this happens even if the link is never opened. A submission after the expiry also expires the Incident at once.
 
-Neither rejection nor expiry calls GitHub. A second submission gets `409`, a Pull Request that is not allowed gets `422`, and a forged, altered or unknown link gets `404`. A link that was never opened stays `awaiting_decision` after it expires, until someone opens it.
+Neither rejection nor expiry calls GitHub. An expired link answers `410`, a second submission gets `409`, a Pull Request that is not allowed gets `422`, and a forged, altered or unknown link gets `404`.
 
 ### Investigate an Alert synchronously over HTTP
 

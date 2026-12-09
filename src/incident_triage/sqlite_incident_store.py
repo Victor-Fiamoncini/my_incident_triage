@@ -32,6 +32,11 @@ class SqliteIncidentStore:
             row = connection.execute("SELECT record FROM incidents WHERE incident_id = ?", (incident_id,)).fetchone()
         return None if row is None else Incident.model_validate_json(row[0])
 
+    def with_status(self, status: IncidentStatus) -> list[Incident]:
+        with self._connection() as connection:
+            rows = connection.execute("SELECT record FROM incidents WHERE status = ?", (status,)).fetchall()
+        return [Incident.model_validate_json(row[0]) for row in rows]
+
     def update(self, incident: Incident, *, expected_status: IncidentStatus) -> bool:
         with self._connection() as connection:
             cursor = connection.execute(

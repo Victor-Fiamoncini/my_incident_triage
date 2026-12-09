@@ -107,6 +107,9 @@ class StoreFailingOn:
     def get(self, incident_id: str) -> Incident | None:
         return self.inner.get(incident_id)
 
+    def with_status(self, status: IncidentStatus) -> list[Incident]:
+        return self.inner.with_status(status)
+
     def update(self, incident: Incident, *, expected_status: IncidentStatus) -> bool:
         if incident.status == self.status:
             raise StoreUnavailable("database is locked")

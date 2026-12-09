@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, computed_field
+from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError, computed_field
 
 from .critic import CriticReview
 from .diagnose import ProposedFix
@@ -10,6 +10,16 @@ from .diagnose import ProposedFix
 type Action = Literal["issue", "pull_request"]
 
 CONFIDENCE_THRESHOLD = 0.7
+
+_ACTION: TypeAdapter[Action] = TypeAdapter(Action)
+
+
+def parse_action(value: str | None) -> Action | None:
+    """The Action `value` names, or None when it names none."""
+    try:
+        return _ACTION.validate_python(value)
+    except ValidationError:
+        return None
 
 
 class ActionOptions(BaseModel):

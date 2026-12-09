@@ -1,5 +1,6 @@
 """The Decision flow: notification, decision page, approve or reject (primary seam: the HTTP edge)."""
 
+import time
 from datetime import timedelta
 from pathlib import Path
 
@@ -154,7 +155,7 @@ def test_a_decision_after_72_hours_is_refused_and_the_incident_expires(tmp_path:
     assert host_calls(code_host) == calls_before_decision
 
 
-def test_an_expired_link_opened_first_expires_the_incident(tmp_path: Path) -> None:
+def test_an_expired_page_is_refused_without_changing_the_incident(tmp_path: Path) -> None:
     notifier, clock = RecordingNotifier(), ManualClock()
 
     with serve(
@@ -166,7 +167,40 @@ def test_an_expired_link_opened_first_expires_the_incident(tmp_path: Path) -> No
         incident = c.get("/incidents/inc-001").json()
 
     assert page.status_code == 410
-    assert incident["status"] == "expired"
+    assert incident["status"] == "awaiting_decision"
+
+
+def test_an_unopened_link_expires_the_incident_after_72_hours(tmp_path: Path) -> None:
+    notifier, clock, code_host = RecordingNotifier(), ManualClock(), host()
+
+    with serve(
+        tmp_path / "incidents.sqlite3",
+        scripted_model(proposal=answer()),
+        code_host,
+        notifier=notifier,
+        clock=clock,
+        expiry_sweep_seconds=0.01,
+    ) as c:
+        awaiting_decision(c, notifier)
+        calls_before_expiry = host_calls(code_host)
+        clock.advance(timedelta(hours=71, minutes=59))
+        time.sleep(0.05)  # several sweeps run; none may expire a Decision that is not overdue
+        assert c.get("/incidents/inc-001").json()["status"] == "awaiting_decision"
+        clock.advance(timedelta(minutes=1))
+        incident = wait_for_status(c, "inc-001", "expired")
+
+    assert incident["decision"] is None
+    assert host_calls(code_host) == calls_before_expiry
+
+
+def test_an_incident_left_overdue_while_the_service_was_down_expires_at_startup(tmp_path: Path) -> None:
+    database, notifier, clock = tmp_path / "incidents.sqlite3", RecordingNotifier(), ManualClock()
+    with serve(database, scripted_model(proposal=answer()), host(), notifier=notifier, clock=clock) as c:
+        awaiting_decision(c, notifier)
+
+    clock.advance(timedelta(days=4))
+    with serve(database, scripted_model(), clock=clock) as c:
+        wait_for_status(c, "inc-001", "expired")
 
 
 def test_a_decision_just_before_the_expiry_is_recorded(tmp_path: Path) -> None:

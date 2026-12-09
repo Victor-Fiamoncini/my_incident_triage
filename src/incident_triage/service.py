@@ -1,6 +1,5 @@
 """`IncidentService`: the application core every edge (CLI, HTTP, AWS handlers) drives."""
 
-import hmac
 import logging
 
 from pydantic import BaseModel, ConfigDict
@@ -8,50 +7,32 @@ from pydantic import BaseModel, ConfigDict
 from .alert import Alert
 from .clock import Clock, SystemClock
 from .code_host import CodeHost
-from .decision import DECISION_TOKEN_TTL, Decision, DecisionTokens, hash_token
+from .decision import (
+    DECISION_TOKEN_TTL,
+    ActionNotAllowed,
+    AlreadyDecided,
+    Decision,
+    DecisionExpired,
+    UnknownDecisionLink,
+    hash_token,
+)
+from .decision_links import DecisionLinks
 from .incident import Incident, IncidentStatus, InvestigationResult
 from .incident_store import IncidentStore
 from .investigation import build_investigation_graph
 from .language_model import LanguageModel
-from .notifier import Notifier, ProposalNotification
 from .orchestrator import Orchestrator
 from .proposal import Action
 from .sanitizer import SanitizedIncident, sanitize
 from .target_repositories import TargetRepositories
 
-__all__ = [
-    "ActionNotAllowed",
-    "AlreadyDecided",
-    "DecisionExpired",
-    "DecisionLinks",
-    "IncidentService",
-    "InvestigationResult",
-    "NotATargetRepository",
-    "Receipt",
-    "UnknownDecisionLink",
-]
+__all__ = ["IncidentService", "InvestigationResult", "NotATargetRepository", "Receipt"]
 
 logger = logging.getLogger(__name__)
 
 
 class NotATargetRepository(Exception):
     """The Alert names a repository that is not a Target Repository."""
-
-
-class UnknownDecisionLink(Exception):
-    """The decision token is forged, altered or was never issued."""
-
-
-class DecisionExpired(Exception):
-    """The decision token expired; the Incident is `expired` and no Action will run."""
-
-
-class AlreadyDecided(Exception):
-    """The Incident is not awaiting a Decision any more: a decision token is single-use."""
-
-
-class ActionNotAllowed(Exception):
-    """The chosen Action is not allowed for this Proposal (a Pull Request without a valid, Critic-approved patch)."""
 
 
 class Receipt(BaseModel):
@@ -62,18 +43,6 @@ class Receipt(BaseModel):
     incident_id: str
     status: IncidentStatus
     duplicate: bool
-
-
-class DecisionLinks:
-    """What the core needs to ask for a Decision: who to notify, how to sign the link and where it points."""
-
-    def __init__(self, *, notifier: Notifier, tokens: DecisionTokens, public_url: str) -> None:
-        self.notifier = notifier
-        self.tokens = tokens
-        self.public_url = public_url.rstrip("/")
-
-    def url(self, token: str) -> str:
-        return f"{self.public_url}/decisions/{token}"
 
 
 class IncidentService:
@@ -131,7 +100,7 @@ class IncidentService:
         links = self._required_decision_links
         try:
             result = self._investigate(incident.sanitized_incident)
-            token = links.tokens.issue(incident_id)
+            token = links.issue(incident_id)
             awaiting = investigating.model_copy(
                 update={
                     "status": "awaiting_decision",
@@ -147,21 +116,7 @@ class IncidentService:
             logger.warning("Investigation of Incident %s failed: %s", incident_id, type(error).__name__)
             self._fail(investigating, f"The Investigation failed with {type(error).__name__}.")
             return
-        self._notify(result, links.url(token))
-
-    def _notify(self, result: InvestigationResult, decision_url: str) -> None:
-        notification = ProposalNotification(
-            incident_id=result.incident_id,
-            summary=result.summary,
-            severity=result.severity,
-            confidence_score=result.proposal.proposed_fix.confidence_score,
-            decision_url=decision_url,
-        )
-        try:
-            self._required_decision_links.notifier.proposal_ready(notification)
-        except Exception as error:
-            # The Proposal stays awaiting its Decision; the type only, as the message may carry the webhook URL.
-            logger.warning("Notifying Incident %s failed: %s", result.incident_id, type(error).__name__)
+        links.notify(result, token)
 
     def time_out_investigation(self, incident_id: str, timeout_seconds: float) -> None:
         """Fail an Investigation still running after `timeout_seconds`; its late result is then discarded."""
@@ -173,7 +128,7 @@ class IncidentService:
         return self._required_store.get(incident_id)
 
     def decision_view(self, token: str) -> InvestigationResult:
-        """What the decision page shows for a token that may still be used."""
+        """What the decision page shows for a token that may still be used. Read-only: link previews fetch it."""
         incident = self._awaiting_decision(token)
         if incident.investigation_result is None:
             raise UnknownDecisionLink("No Proposal awaits a Decision at this link.")
@@ -181,47 +136,65 @@ class IncidentService:
 
     def approve(self, token: str, action: Action) -> Decision:
         """Record an approved Decision with its Action; the Incident moves to `acting`. The token is used up."""
-        incident = self._awaiting_decision(token)
+        incident = self._deciding(token)
         result = incident.investigation_result
         if action == "pull_request" and (result is None or not result.proposal.action_options.pull_request_allowed):
             raise ActionNotAllowed("A Pull Request is not allowed for this Proposal; open an Issue or reject it.")
-        return self._decide(incident, Decision(verdict="approved", action=action, decided_at=self._clock.now()))
+        return self._decide(incident, Decision.approved(action, self._clock.now()))
 
     def reject(self, token: str) -> Decision:
         """Record a rejected Decision; the Incident ends `rejected` and nothing is written to the code host."""
-        incident = self._awaiting_decision(token)
-        return self._decide(incident, Decision(verdict="rejected", decided_at=self._clock.now()))
+        return self._decide(self._deciding(token), Decision.rejected(self._clock.now()))
+
+    def expire_overdue_decisions(self) -> list[str]:
+        """End every Incident whose decision link expired unused as `expired` (counted as rejected); return them."""
+        expired = []
+        for incident in self._required_store.with_status("awaiting_decision"):
+            if self._overdue(incident) and self._expire(incident):
+                expired.append(incident.incident_id)
+        return expired
 
     def _decide(self, incident: Incident, decision: Decision) -> Decision:
-        status: IncidentStatus = "acting" if decision.verdict == "approved" else "rejected"
-        decided = incident.model_copy(update={"status": status, "decision": decision})
+        decided = incident.model_copy(update={"status": decision.incident_status, "decision": decision})
         # Compare-and-set: of two submissions racing on one token, only the first is recorded.
         if not self._required_store.update(decided, expected_status="awaiting_decision"):
             raise AlreadyDecided("A Decision on this Proposal was already submitted.")
         return decision
 
+    def _deciding(self, token: str) -> Incident:
+        """The Incident a submitted Decision is for; one submitted too late expires it on the spot."""
+        try:
+            return self._awaiting_decision(token)
+        except DecisionExpired:
+            incident = self._incident_for(token)
+            if incident.status == "awaiting_decision":
+                self._expire(incident)
+            raise
+
     def _awaiting_decision(self, token: str) -> Incident:
-        """The Incident a token may still decide; expire it instead once the token is past its expiry."""
-        links = self._required_decision_links
-        incident_id = links.tokens.incident_id(token)
-        incident = self._required_store.get(incident_id) if incident_id is not None else None
-        if (
-            incident is None
-            or incident.decision_token_hash is None
-            or not hmac.compare_digest(incident.decision_token_hash, hash_token(token))
-        ):
-            raise UnknownDecisionLink("No Proposal awaits a Decision at this link.")
-        if incident.status == "awaiting_decision" and incident.decision_expires_at is not None:
-            if self._clock.now() >= incident.decision_expires_at:
-                self._required_store.update(
-                    incident.model_copy(update={"status": "expired"}), expected_status="awaiting_decision"
-                )
-                incident = self._required_store.get(incident.incident_id) or incident
-        if incident.status == "expired":
+        """The Incident a token may still decide, without changing anything."""
+        incident = self._incident_for(token)
+        if incident.status == "expired" or (incident.status == "awaiting_decision" and self._overdue(incident)):
             raise DecisionExpired("This decision link has expired; the Proposal counts as rejected.")
         if incident.status != "awaiting_decision":
             raise AlreadyDecided("A Decision on this Proposal was already submitted.")
         return incident
+
+    def _incident_for(self, token: str) -> Incident:
+        links = self._required_decision_links
+        incident_id = links.incident_id(token)
+        incident = self._required_store.get(incident_id) if incident_id is not None else None
+        if incident is None or not links.matches(incident, token):
+            raise UnknownDecisionLink("No Proposal awaits a Decision at this link.")
+        return incident
+
+    def _overdue(self, incident: Incident) -> bool:
+        expires_at = incident.decision_expires_at
+        return expires_at is not None and self._clock.now() >= expires_at
+
+    def _expire(self, incident: Incident) -> bool:
+        expired = incident.model_copy(update={"status": "expired"})
+        return self._required_store.update(expired, expected_status="awaiting_decision")
 
     def _fail(self, incident: Incident, reason: str) -> None:
         failed = incident.model_copy(update={"status": "failed", "failure_reason": reason})

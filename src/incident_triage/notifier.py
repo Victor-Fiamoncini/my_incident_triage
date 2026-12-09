@@ -6,6 +6,7 @@ from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict
 
+from .incident import InvestigationResult
 from .triage import Severity
 
 
@@ -19,6 +20,17 @@ class ProposalNotification(BaseModel):
     severity: Severity
     confidence_score: float
     decision_url: str
+
+    @classmethod
+    def for_result(cls, result: InvestigationResult, decision_url: str) -> ProposalNotification:
+        """Only what helps decide whether to open the link: code readings and diffs stay behind the link."""
+        return cls(
+            incident_id=result.incident_id,
+            summary=result.summary,
+            severity=result.severity,
+            confidence_score=result.proposal.proposed_fix.confidence_score,
+            decision_url=decision_url,
+        )
 
 
 class Notifier(Protocol):
