@@ -1,5 +1,7 @@
 """No secret or PII planted in an Alert may reach the language model."""
 
+import json
+
 import pytest
 
 from incident_triage.triage import TriageAssessment
@@ -176,3 +178,70 @@ def test_ordinary_numbers_and_words_survive(run_cli: RunCli) -> None:
     assert "ActiveRecord::RecordNotFound at 12:00:05 in Profiles::ShowController" in received
     assert "9fceb02d0ae598e95dc970b74767f19372d61af8" in received
     assert "1700000000000" in received
+
+
+def message_seen_by_the_model(run_cli: RunCli, message: str) -> str:
+    """The `error_message` of the Sanitized Incident in the triage prompt."""
+    model = scripted_model(TriageAssessment(severity="low", summary="x"))
+    run_cli(sample_alert(error_message=message), model)
+    [prompt] = model.prompts_for("triage")
+    incident, _ = json.JSONDecoder().raw_decode(prompt[prompt.index("{") :])
+    seen: str = incident["error_message"]
+    return seen
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        'get "/a%20b%2Fc%25"',
+        "caf%E9 and caf%C3%A9",
+        "100% of 5 %s and %zz and a trailing %",
+        "twice encoded %2520 and %252F",
+        "from%20123-4567 to%202026-1230",
+        "%" + "25" * 4000,
+    ],
+)
+def test_text_without_a_secret_keeps_its_percent_encoding(run_cli: RunCli, message: str) -> None:
+    assert message_seen_by_the_model(run_cli, message) == message
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("/a%20b?email=jane%40example.com&next=%2Fhome", "/a%20b?email=[REDACTED:email]&next=%2Fhome"),
+        ("to%20jane@example.com%20now", "to%20[REDACTED:email]%20now"),
+        ("jos%C3%A9@example.com", "[REDACTED:email]"),
+        ("jane%2540example.com", "[REDACTED:email]"),
+        ("jane%" + "25" * 50 + "40example.com", "[REDACTED:email]"),
+        ("password%3Dabc", "password%3D[REDACTED]"),
+        ("password%3Dabc%26next%3D1", "password%3D[REDACTED]%26next%3D1"),
+        ("password%3Djane@example.com", "password%3D[REDACTED]"),
+        ("password%3D203.0.113.42-SECRET", "password%3D[REDACTED]"),
+        ("access_token%253Dzz9QxW7pLm2Rt5Yv8Kb", "access_token%253D[REDACTED]"),
+        ("password=abc%26defSECRET", "password=[REDACTED]"),
+        ("password=abc%20defSECRET", "password=[REDACTED]"),
+        ("password%3Dabc%2526defSECRET", "password%3D[REDACTED]"),
+        ("user%5Bpassword%5D=abc%26defSECRET&commit=Save", "user%5Bpassword%5D=[REDACTED]&commit=Save"),
+        ("postgres://app:p%2FwSECRET@db/prod", "postgres://app:[REDACTED]@db/prod"),
+        ("url%20postgres://app:p%2FwSECRET@db/prod", "url%20postgres://app:[REDACTED]@db/prod"),
+        ("postgres://app:p%40ss@db.internal/prod", "postgres://app:[REDACTED]@db.internal/prod"),
+        # A SQL wildcard next to digits only looks like percent-encoding.
+        ("LIKE '%12345678909%'", "LIKE '%[REDACTED:cpf]%'"),
+        ("LIKE '%98765432100%'", "LIKE '%[REDACTED:cpf]%'"),
+        ("LIKE '%23456789173%'", "LIKE '%[REDACTED:cpf]%'"),
+        ("LIKE '%987.654.321-00%'", "LIKE '%[REDACTED:cpf]%'"),
+        ("LIKE '%23.456.789/0001-10%'", "LIKE '%[REDACTED:cnpj]%'"),
+        ("LIKE '%2223000048400011%'", "LIKE '%[REDACTED:card]%'"),
+        ("LIKE '%adam@example.com%'", "LIKE '%[REDACTED:email]%'"),
+    ],
+)
+def test_only_the_secret_is_masked_in_percent_encoded_text(run_cli: RunCli, message: str, expected: str) -> None:
+    assert message_seen_by_the_model(run_cli, message) == expected
+
+
+def test_a_percent_encoded_metadata_key_naming_a_secret_masks_its_value(run_cli: RunCli) -> None:
+    model = scripted_model(TriageAssessment(severity="low", summary="x"))
+
+    run_cli(sample_alert(metadata={"route": {"user%5Bpassword%5D": "hunter2-nested"}}), model)
+
+    assert "hunter2-nested" not in model.everything_received()

@@ -2,12 +2,14 @@
 
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
+from incident_triage.patch import Replacement
 from incident_triage.triage import TriageAssessment
 
 from .conftest import PUBLIC_URL, TARGET_REPOSITORY, deliver, serve, wait_for_status
-from .drill import alert, answer, host
+from .drill import CONTROLLER, CONTROLLER_SOURCE, alert, answer, applied, host
 from .fakes import InMemoryCodeHost, RecordingNotifier, scripted_model
 
 GITHUB_TOKEN = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
@@ -120,3 +122,58 @@ def test_a_long_title_is_cut_only_after_its_secrets_are_masked(tmp_path: Path) -
     # Masked, the title runs to 263 characters, so it is cut to GitHub's 256 after masking.
     assert issue.title == "Incident inc-001: " + "x" * 221 + " [REDACTED:githu…"
     assert len(issue.title) == 256
+
+
+def test_a_diff_with_percent_encoded_text_is_published_unchanged_and_applies(tmp_path: Path) -> None:
+    source = CONTROLLER_SOURCE.replace("render :show", 'redirect_to "/a%20b%2Fc%25?q=caf%E9"')
+    notifier, code_host = RecordingNotifier(), host({CONTROLLER: source})
+    fix = Replacement(path=CONTROLLER, original="Profile.find_by(id: params[:id])", new='Profile.at("/x%20y%2Fz")')
+
+    with serve(
+        tmp_path / "incidents.sqlite3", scripted_model(proposal=answer([fix])), code_host, notifier=notifier
+    ) as client:
+        approve_issue(client, notifier)
+        incident = wait_for_status(client, "inc-001", "completed")
+
+    [issue] = code_host.issues
+    diff = issue.body.split("```diff\n", 1)[1].split("```", 1)[0]
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    assert applied(diff, {CONTROLLER: source}, checkout)[CONTROLLER] == (
+        "class ProfilesController < ApplicationController\n"
+        "  def show\n"
+        '    @profile = Profile.at("/x%20y%2Fz")\n'
+        '    redirect_to "/a%20b%2Fc%25?q=caf%E9"\n'
+        "  end\n"
+        "end\n"
+    )
+    assert incident["masked_at_publish"] is False
+
+
+def published(database: Path, summary: str) -> tuple[str, bool]:
+    """The summary as published in the Issue title, and `masked_at_publish`."""
+    notifier, code_host = RecordingNotifier(), host()
+    model = scripted_model(triage=TriageAssessment(severity="low", summary=summary), proposal=answer())
+    with serve(database, model, code_host, notifier=notifier) as client:
+        approve_issue(client, notifier)
+        incident = wait_for_status(client, "inc-001", "completed")
+    [issue] = code_host.issues
+    return issue.title.removeprefix("Incident inc-001: "), incident["masked_at_publish"]
+
+
+@pytest.mark.parametrize(
+    ("summary", "expected"),
+    [
+        ("postgres://app:p%2FwSECRET@db/prod", "postgres://app:[REDACTED]@db/prod"),
+        ("password=abc%26defSECRET", "password=[REDACTED]"),
+        ("password=abc%20defSECRET", "password=[REDACTED]"),
+        ("jane%2540example.com", "[REDACTED:email]"),
+        ("access_token%253Dzz9QxW7pLm2Rt5Yv8Kb", "access_token%253D[REDACTED]"),
+        ("a%20b?email=jane%40example.com&next=%2Fhome", "a%20b?email=[REDACTED:email]&next=%2Fhome"),
+    ],
+)
+def test_masked_at_publish_agrees_with_what_is_masked_in_percent_encoded_text(
+    tmp_path: Path, summary: str, expected: str
+) -> None:
+    assert published(tmp_path / "secret.sqlite3", summary) == (expected, True)
+    assert published(tmp_path / "already-masked.sqlite3", expected) == (expected, False)
