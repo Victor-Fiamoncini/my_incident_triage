@@ -9,6 +9,8 @@ from .diagnose import ProposedFix
 
 type Action = Literal["issue", "pull_request"]
 
+ACTION_NAMES: dict[Action, str] = {"issue": "Issue", "pull_request": "Pull Request"}
+
 CONFIDENCE_THRESHOLD = 0.7
 
 _ACTION: TypeAdapter[Action] = TypeAdapter(Action)

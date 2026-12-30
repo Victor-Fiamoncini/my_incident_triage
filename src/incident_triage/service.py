@@ -4,9 +4,10 @@ import logging
 
 from pydantic import BaseModel, ConfigDict
 
+from .action_text import ActionText, issue_text, pull_request_text
 from .alert import Alert
 from .clock import Clock, SystemClock
-from .code_host import CodeHost
+from .code_host import CodeHost, PullRequest
 from .decision import (
     DECISION_TOKEN_TTL,
     ActionNotAllowed,
@@ -20,17 +21,20 @@ from .decision_links import DecisionLinks
 from .incident import Incident, IncidentStatus, InvestigationResult
 from .incident_store import IncidentStore
 from .investigation import build_investigation_graph
-from .issue import issue_text
 from .language_model import LanguageModel
 from .notifier import ActionFailedNotification, Notifier
 from .orchestrator import Orchestrator
-from .proposal import Action
+from .patch import patched_files
+from .proposal import ACTION_NAMES, Action
 from .sanitizer import SanitizedIncident, sanitize
 from .target_repositories import TargetRepositories
 
 __all__ = ["IncidentService", "InvestigationResult", "NotATargetRepository", "Receipt"]
 
 logger = logging.getLogger(__name__)
+
+DRILL_REF_PREFIX = "drill/"
+DRILL_LABEL = "incident-drill"
 
 
 class NotATargetRepository(Exception):
@@ -160,23 +164,62 @@ class IncidentService:
         incident = self._required_store.get(incident_id)
         if incident is None or incident.status != "acting" or incident.investigation_result is None:
             return
-        if incident.decision is None or incident.decision.action != "issue":
-            return  # Pull Requests are not opened yet.
+        if incident.decision is None or incident.decision.action is None:
+            return
+        action, result = incident.decision.action, incident.investigation_result
+        repository = incident.sanitized_incident.repository
         acted = incident
         try:
-            text = issue_text(incident.investigation_result)
+            text = issue_text(result) if action == "issue" else pull_request_text(result)
             published = text.sanitized()
             acted = incident.model_copy(update={"masked_at_publish": text.needs_masking})
-            url = self._code_host.open_issue(incident.sanitized_incident.repository, published.title, published.body)
+            if action == "issue":
+                url = self._code_host.open_issue(repository, published.title, published.body)
+                acted = acted.model_copy(update={"github_output": url})
+            else:
+                pull_request = self._open_pull_request(incident.sanitized_incident, result, published)
+                acted = acted.model_copy(update={"github_output": pull_request.url})
+                if incident.sanitized_incident.ref.startswith(DRILL_REF_PREFIX):
+                    self._code_host.add_label(repository, pull_request, DRILL_LABEL)
         except Exception as error:
             # The type only: an exception's message may carry a response body or a credential.
             logger.warning("The Action for Incident %s failed: %s", incident_id, type(error).__name__)
-            reason = f"The Issue could not be opened: {type(error).__name__}."
+            if acted.github_output is None:
+                reason = f"The {ACTION_NAMES[action]} could not be opened: {type(error).__name__}."
+            else:
+                reason = (
+                    f"The Pull Request {acted.github_output} was opened, but could not be labelled {DRILL_LABEL}: "
+                    f"{type(error).__name__}."
+                )
             if self._fail(acted, reason):
                 self._notify_action_failed(ActionFailedNotification(incident_id=incident_id, failure_reason=reason))
             return
-        completed = acted.model_copy(update={"status": "completed", "github_output": url})
+        completed = acted.model_copy(update={"status": "completed"})
         self._required_store.update(completed, expected_status="acting")
+
+    def _open_pull_request(
+        self, incident: SanitizedIncident, result: InvestigationResult, published: ActionText
+    ) -> PullRequest:
+        """Commit the patch on a new branch from the Ref and open a Pull Request from it, based on that Ref.
+
+        The patch is applied to the files as they are on the new branch, not as the Investigation read them: the Ref
+        may have moved since, and those changes must not be undone.
+
+        Committed code is not masked, which would break it: a Pull Request needs the Critic's approval, which a fix
+        with a secret in it never gets.
+        """
+        branch = f"fix/incident-{incident.incident_id}"
+        replacements = result.proposal.proposed_fix.replacements_in_patch()
+        self._code_host.create_branch(incident.repository, branch, incident.ref)
+        files = {}
+        for path in dict.fromkeys(block.path for block in replacements):
+            content = self._code_host.read_file(incident.repository, branch, path)
+            if content is not None:
+                files[path] = content
+        self._code_host.commit_files(incident.repository, branch, published.title, patched_files(replacements, files))
+        return self._code_host.open_pull_request(
+            incident.repository, branch, incident.ref, published.title, published.body
+        )
 
     def reject(self, token: str) -> Decision:
         """Record a rejected Decision; the Incident ends `rejected` and nothing is written to the code host."""

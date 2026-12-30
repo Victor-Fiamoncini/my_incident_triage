@@ -2,12 +2,13 @@
 
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from pydantic import BaseModel
 
+from incident_triage.code_host import BranchAlreadyExists, PullRequest, RefNotFound
 from incident_triage.critic import CriticReview
 from incident_triage.diagnose import ProposalAnswer, SuggestedTest
 from incident_triage.incident import Incident, IncidentStatus
@@ -137,15 +138,39 @@ class RecordedIssue:
     url: str
 
 
+@dataclass(frozen=True)
+class RecordedCommit:
+    repository: str
+    branch: str
+    message: str
+    files: dict[str, str]
+
+
+@dataclass(frozen=True)
+class RecordedPullRequest:
+    repository: str
+    branch: str
+    base: str
+    title: str
+    body: str
+    url: str
+
+
 @dataclass
 class InMemoryCodeHost:
-    """A `CodeHost` holding one tree of files per Ref; records every read, search and Issue opened."""
+    """A `CodeHost` holding one tree of files per Ref; records every read, search and write.
+
+    `writes` names every write in the order it was attempted, refused ones included."""
 
     trees: dict[str, dict[str, str]] = field(default_factory=dict)
     default_branch: str = "master"
     reads: list[RecordedRead] = field(default_factory=list)
     searches: list[RecordedSearch] = field(default_factory=list)
     issues: list[RecordedIssue] = field(default_factory=list)
+    commits: list[RecordedCommit] = field(default_factory=list)
+    pull_requests: list[RecordedPullRequest] = field(default_factory=list)
+    labels: dict[int, list[str]] = field(default_factory=dict)
+    writes: list[str] = field(default_factory=list)
 
     def get_default_branch(self, repository: str) -> str:
         return self.default_branch
@@ -163,9 +188,36 @@ class InMemoryCodeHost:
         return sorted(path for path, content in files.items() if query in content)
 
     def open_issue(self, repository: str, title: str, body: str) -> str:
+        self.writes.append("open_issue")
         url = f"https://github.com/{repository}/issues/{len(self.issues) + 1}"
         self.issues.append(RecordedIssue(repository=repository, title=title, body=body, url=url))
         return url
+
+    def create_branch(self, repository: str, branch: str, ref: str) -> None:
+        self.writes.append("create_branch")
+        if ref not in self.trees:
+            raise RefNotFound("no such Ref")
+        if branch in self.trees:
+            raise BranchAlreadyExists("the branch exists")
+        self.trees[branch] = dict(self.trees[ref])
+
+    def commit_files(self, repository: str, branch: str, message: str, files: Mapping[str, str]) -> None:
+        self.writes.append("commit_files")
+        self.trees[branch].update(files)
+        self.commits.append(RecordedCommit(repository=repository, branch=branch, message=message, files=dict(files)))
+
+    def open_pull_request(self, repository: str, branch: str, base: str, title: str, body: str) -> PullRequest:
+        self.writes.append("open_pull_request")
+        number = len(self.pull_requests) + 1
+        url = f"https://github.com/{repository}/pull/{number}"
+        self.pull_requests.append(
+            RecordedPullRequest(repository=repository, branch=branch, base=base, title=title, body=body, url=url)
+        )
+        return PullRequest(number=number, url=url)
+
+    def add_label(self, repository: str, pull_request: PullRequest, label: str) -> None:
+        self.writes.append("add_label")
+        self.labels.setdefault(pull_request.number, []).append(label)
 
 
 CRITIC_APPROVES = CriticReview(approved_by_critic=True, issues=[])
