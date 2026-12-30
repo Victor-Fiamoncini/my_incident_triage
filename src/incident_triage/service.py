@@ -159,7 +159,7 @@ class IncidentService:
         """Carry out the approved Action of an `acting` Incident once, and leave it `completed` with the URL of what
         was opened, or `failed` with the maintainer notified. Never retried: a GitHub write is not repeated blindly.
 
-        Every text sent to the code host is sanitized immediately before publishing.
+        Every title, body and commit message is sanitized immediately before publishing.
         """
         incident = self._required_store.get(incident_id)
         if incident is None or incident.status != "acting" or incident.investigation_result is None:

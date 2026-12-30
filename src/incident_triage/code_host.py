@@ -50,8 +50,8 @@ class CodeHost(Protocol):
         ...
 
     def commit_files(self, repository: str, branch: str, message: str, files: Mapping[str, str]) -> None:
-        """Commit the full new text of each file (by path) to `branch`, as one commit. `message` must already be
-        sanitized."""
+        """Commit the full new text of each existing file (by path) to `branch`, as one commit. `message` must already
+        be sanitized."""
         ...
 
     def open_pull_request(self, repository: str, branch: str, base: str, title: str, body: str) -> PullRequest:

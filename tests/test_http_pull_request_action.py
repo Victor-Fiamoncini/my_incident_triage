@@ -17,6 +17,7 @@ from .drill import CONTROLLER, CONTROLLER_SOURCE, DRILL_REF, SPEC, SPEC_SOURCE, 
 from .fakes import InMemoryCodeHost, RecordingNotifier, scripted_model
 
 SUMMARY = "ProfilesController#show calls name on a nil profile."
+GITHUB_TOKEN = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
 BRANCH = "fix/incident-inc-001"
 FIXED_CONTROLLER = (
     "class ProfilesController < ApplicationController\n"
@@ -194,13 +195,30 @@ def test_a_patch_that_no_longer_applies_at_the_ref_fails_the_incident_without_co
     assert code_host.pull_requests == []
 
 
+def test_an_insertion_already_made_at_the_ref_is_not_made_twice(tmp_path: Path) -> None:
+    notifier, code_host = RecordingNotifier(), host()
+    line = "    render :show\n"
+    fix = Replacement(path=CONTROLLER, original=line, new=f"    return head(:not_found) unless @profile\n{line}")
+
+    with serve(
+        tmp_path / "incidents.sqlite3", scripted_model(proposal=answer([fix])), code_host, notifier=notifier
+    ) as client:
+        path = await_decision(client, notifier)
+        code_host.trees[DRILL_REF][CONTROLLER] = CONTROLLER_SOURCE.replace(line, fix.new)
+        approve_pull_request(client, path)
+        incident = wait_for_status(client, "inc-001", "failed")
+
+    assert incident["failure_reason"] == "The Pull Request could not be opened: PatchNotApplicable."
+    assert code_host.commits == []
+
+
 class LabelsRefused(Exception):
     pass
 
 
 class CodeHostRefusingLabels(InMemoryCodeHost):
     def add_label(self, repository: str, pull_request: PullRequest, label: str) -> None:
-        raise LabelsRefused("403")
+        raise LabelsRefused(f"403; Authorization: Bearer {GITHUB_TOKEN}")
 
 
 def test_a_pull_request_that_could_not_be_labelled_is_still_recorded_on_the_failed_incident(tmp_path: Path) -> None:

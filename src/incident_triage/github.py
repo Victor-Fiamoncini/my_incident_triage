@@ -11,11 +11,11 @@ from .code_host import BranchAlreadyExists, PullRequest, RefNotFound
 API_URL = "https://api.github.com"
 API_VERSION = "2022-11-28"
 RATE_LIMITED = frozenset({403, 429})
-REGULAR_FILE_MODE = "100644"
+REGULAR_FILE_MODES = frozenset({"100644", "100755"})
 
 
 class GitHubError(Exception):
-    """GitHub answered a request with an unexpected status."""
+    """GitHub answered a request with an unexpected status, or with a tree that cannot be committed to."""
 
 
 class GitHubCodeHost:
@@ -83,9 +83,12 @@ class GitHubCodeHost:
         base_tree = self._get_json(f"{git}/commits/{head}")["tree"]["sha"]
         entries = self._get_json(f"{git}/trees/{base_tree}", params={"recursive": "1"})["tree"]
         modes = {entry["path"]: entry["mode"] for entry in entries}
+        for path in files:
+            # Absent from a truncated tree, or a symlink, whose target's text `read_file` returned.
+            if modes.get(path) not in REGULAR_FILE_MODES:
+                raise GitHubError(f"{path} is not a regular file in the tree of the branch")
         tree = [
-            {"path": path, "mode": modes.get(path, REGULAR_FILE_MODE), "type": "blob", "content": content}
-            for path, content in files.items()
+            {"path": path, "mode": modes[path], "type": "blob", "content": content} for path, content in files.items()
         ]
         new_tree = self._send_json("POST", f"{git}/trees", {"base_tree": base_tree, "tree": tree})["sha"]
         commit = {"message": message, "tree": new_tree, "parents": [head]}

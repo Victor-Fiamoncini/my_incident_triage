@@ -71,6 +71,9 @@ def _replaced(block: Replacement, original: str, current: str) -> str:
     if "\ufffd" in original:
         # The code host replaced bytes it could not decode; writing the text back would corrupt them.
         raise PatchNotApplicable(f"{block.path}: the file is not valid UTF-8")
+    if block.original != block.new and block.original in block.new and block.new in original:
+        # An insertion leaves its `original` in place, so it would otherwise be made a second time.
+        raise PatchNotApplicable(f"{block.path}: the change is already in the file")
     problem = _check_unique(block, original) or _check_unique(block, current)
     if problem:
         raise PatchNotApplicable(f"{block.path}: {problem}")

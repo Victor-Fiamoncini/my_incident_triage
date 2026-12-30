@@ -277,3 +277,25 @@ def test_open_pull_request_and_label_it() -> None:
         {"title": "Title", "body": "Body", "head": BRANCH, "base": "drill/nil-profile"},
         {"labels": ["incident-drill"]},
     ]
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [[], [{"path": "app/a.rb", "mode": "120000", "type": "blob"}]],
+    ids=["missing from a truncated tree", "symlink"],
+)
+def test_commit_files_refuses_a_path_that_is_not_known_to_be_a_regular_file(entries: list[dict[str, str]]) -> None:
+    seen: list[httpx.Request] = []
+    git = f"/repos/{REPOSITORY}/git"
+    code_host = host(
+        {
+            f"GET {git}/ref/heads/{BRANCH}": respond(200, {"object": {"sha": "head1"}}),
+            f"GET {git}/commits/head1": respond(200, {"tree": {"sha": "tree1"}}),
+            f"GET {git}/trees/tree1?recursive=1": respond(200, {"truncated": not entries, "tree": entries}),
+        },
+        seen,
+    )
+
+    with pytest.raises(GitHubError, match="app/a.rb is not a regular file"):
+        code_host.commit_files(REPOSITORY, BRANCH, "Incident inc-001: nil", {"app/a.rb": "a\n"})
+    assert {request.method for request in seen} == {"GET"}
