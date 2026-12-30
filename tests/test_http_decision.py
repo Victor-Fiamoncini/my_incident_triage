@@ -65,18 +65,17 @@ def test_decision_page_shows_the_proposal_and_suggests_a_pull_request(tmp_path: 
     assert '<button type="submit" name="decision" value="reject">' in page.text
 
 
-def test_approving_as_a_pull_request_records_the_decision_and_moves_to_acting(tmp_path: Path) -> None:
+def test_approving_as_a_pull_request_records_the_decision_and_its_action(tmp_path: Path) -> None:
     notifier = RecordingNotifier()
 
     with serve(tmp_path / "incidents.sqlite3", scripted_model(proposal=answer()), host(), notifier=notifier) as client:
         response = client.post(
             awaiting_decision(client, notifier), data={"decision": "approve", "action": "pull_request"}
         )
-        incident = client.get("/incidents/inc-001").json()
+        incident = wait_for_status(client, "inc-001", "completed")
 
     assert response.status_code == 200
     assert "Open Pull Request" in response.text
-    assert incident["status"] == "acting"
     assert incident["decision"] == {
         "verdict": "approved",
         "action": "pull_request",
@@ -216,10 +215,10 @@ def test_a_decision_just_before_the_expiry_is_recorded(tmp_path: Path) -> None:
 
 
 def test_pull_request_is_disabled_and_refused_without_an_applicable_patch(tmp_path: Path) -> None:
-    notifier = RecordingNotifier()
+    notifier, code_host = RecordingNotifier(), host()
     model = scripted_model(proposal=answer(replacements=[]))
 
-    with serve(tmp_path / "incidents.sqlite3", model, host(), notifier=notifier) as c:
+    with serve(tmp_path / "incidents.sqlite3", model, code_host, notifier=notifier) as c:
         path = awaiting_decision(c, notifier)
         page = c.get(path)
         response = c.post(path, data={"decision": "approve", "action": "pull_request"})
@@ -230,6 +229,7 @@ def test_pull_request_is_disabled_and_refused_without_an_applicable_patch(tmp_pa
     assert "No applicable patch." in page.text
     assert response.status_code == 422
     assert incident["status"] == "awaiting_decision"
+    assert code_host.writes == []
 
 
 def test_page_marks_a_proposal_rejected_by_the_critic_and_lists_its_issues(tmp_path: Path) -> None:
@@ -238,8 +238,11 @@ def test_page_marks_a_proposal_rejected_by_the_critic_and_lists_its_issues(tmp_p
     model = scripted_model(proposal=answer(), critic=critic)
 
     with serve(tmp_path / "incidents.sqlite3", model, host(), notifier=notifier) as c:
-        page = c.get(awaiting_decision(c, notifier))
+        path = awaiting_decision(c, notifier)
+        page = c.get(path)
+        response = c.post(path, data={"decision": "approve", "action": "pull_request"})
 
+    assert response.status_code == 422
     assert "Rejected by the Critic." in page.text
     assert "It rescues the error instead of fixing it." in page.text
     assert '<button type="submit" name="action" value="pull_request" disabled>' in page.text

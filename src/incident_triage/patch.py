@@ -27,6 +27,21 @@ class Patch(BaseModel):
     problems: list[str]
 
 
+class PatchNotApplicable(Exception):
+    """A replacement block cannot be applied to the files as they are."""
+
+
+def patched_files(replacements: Sequence[Replacement], files: Mapping[str, str]) -> dict[str, str]:
+    """The new content of every file the blocks change in `files`; raises `PatchNotApplicable` if any is refused."""
+    contents: dict[str, str] = {}
+    for block in replacements:
+        original = files.get(block.path)
+        if original is None:
+            raise PatchNotApplicable(f"{block.path}: the file does not exist")
+        contents[block.path] = _replaced(block, original, contents.get(block.path, original))
+    return contents
+
+
 def build_patch(replacements: Sequence[Replacement], files_read: Mapping[str, CodeSnippet]) -> Patch:
     """Apply every block to the content read during the Investigation; any refused block means no patch."""
     contents: dict[str, str] = {}
@@ -39,18 +54,30 @@ def build_patch(replacements: Sequence[Replacement], files_read: Mapping[str, Co
         if snippet.truncated_at is not None:
             problems.append(f"{block.path}: the file was only partially read, so the snippet may not be unique")
             continue
-        current = contents.get(block.path, snippet.content)
-        problem = _check_unique(block, snippet.content) or _check_unique(block, current)
-        if problem:
-            problems.append(f"{block.path}: {problem}")
-            continue
-        contents[block.path] = current.replace(block.original, block.new, 1)
+        try:
+            contents[block.path] = _replaced(block, snippet.content, contents.get(block.path, snippet.content))
+        except PatchNotApplicable as refused:
+            problems.append(str(refused))
     if problems:
         return Patch(unified_diff=None, problems=problems)
     diff = "".join(_file_diff(path, files_read[path].content, new) for path, new in contents.items())
     if not diff:
         return Patch(unified_diff=None, problems=["the suggested fix changes nothing"])
     return Patch(unified_diff=diff, problems=[])
+
+
+def _replaced(block: Replacement, original: str, current: str) -> str:
+    """`current` (the `original` file after the blocks before this one) with the block applied."""
+    if "\ufffd" in original:
+        # The code host replaced bytes it could not decode; writing the text back would corrupt them.
+        raise PatchNotApplicable(f"{block.path}: the file is not valid UTF-8")
+    if block.original != block.new and block.original in block.new and block.new in original:
+        # An insertion leaves its `original` in place, so it would otherwise be made a second time.
+        raise PatchNotApplicable(f"{block.path}: the change is already in the file")
+    problem = _check_unique(block, original) or _check_unique(block, current)
+    if problem:
+        raise PatchNotApplicable(f"{block.path}: {problem}")
+    return current.replace(block.original, block.new, 1)
 
 
 def _check_unique(block: Replacement, content: str) -> str | None:

@@ -6,6 +6,7 @@ from collections.abc import Callable
 import httpx
 import pytest
 
+from incident_triage.code_host import BranchAlreadyExists, PullRequest, RefNotFound
 from incident_triage.github import GitHubCodeHost, GitHubError
 
 REPOSITORY = "Victor-Fiamoncini/my_linktree"
@@ -181,3 +182,120 @@ def test_a_refused_issue_raises_without_echoing_the_response_or_the_text() -> No
         code_host.open_issue(REPOSITORY, "Incident inc-001", "body text")
 
     assert str(raised.value) == f"GitHub answered 410 to POST /repos/{REPOSITORY}/issues"
+
+
+BRANCH = "fix/incident-inc-001"
+DRILL_HEAD = f"GET /repos/{REPOSITORY}/git/ref/heads/drill/nil-profile"
+CREATE_REF = f"POST /repos/{REPOSITORY}/git/refs"
+
+
+def test_create_branch_points_it_at_the_head_of_the_ref() -> None:
+    seen: list[httpx.Request] = []
+    code_host = host(
+        {DRILL_HEAD: respond(200, {"object": {"sha": "c0ffee"}}), CREATE_REF: respond(201, {"ref": "x"})}, seen
+    )
+
+    code_host.create_branch(REPOSITORY, BRANCH, "drill/nil-profile")
+
+    assert json.loads(seen[-1].content) == {"ref": "refs/heads/fix/incident-inc-001", "sha": "c0ffee"}
+
+
+def test_create_branch_from_a_missing_ref_writes_nothing() -> None:
+    seen: list[httpx.Request] = []
+
+    with pytest.raises(RefNotFound):
+        host({}, seen).create_branch(REPOSITORY, BRANCH, "drill/deleted")
+    assert [request.method for request in seen] == ["GET"]
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [("Reference already exists", BranchAlreadyExists), ("refs/heads/a b is not a valid ref name.", GitHubError)],
+)
+def test_a_refused_branch_says_whether_it_already_exists(message: str, expected: type[Exception]) -> None:
+    code_host = host(
+        {DRILL_HEAD: respond(200, {"object": {"sha": "c0ffee"}}), CREATE_REF: respond(422, {"message": message})}
+    )
+
+    with pytest.raises(expected):
+        code_host.create_branch(REPOSITORY, BRANCH, "drill/nil-profile")
+
+
+def test_commit_files_makes_one_commit_on_the_branch_keeping_file_modes() -> None:
+    seen: list[httpx.Request] = []
+    git = f"/repos/{REPOSITORY}/git"
+    code_host = host(
+        {
+            f"GET {git}/ref/heads/{BRANCH}": respond(200, {"object": {"sha": "head1"}}),
+            f"GET {git}/commits/head1": respond(200, {"tree": {"sha": "tree1"}}),
+            f"GET {git}/trees/tree1?recursive=1": respond(
+                200,
+                {
+                    "tree": [
+                        {"path": "app/a.rb", "mode": "100644", "type": "blob"},
+                        {"path": "bin/setup", "mode": "100755", "type": "blob"},
+                    ]
+                },
+            ),
+            f"POST {git}/trees": respond(201, {"sha": "tree2"}),
+            f"POST {git}/commits": respond(201, {"sha": "commit2"}),
+            f"PATCH {git}/refs/heads/{BRANCH}": respond(200, {}),
+        },
+        seen,
+    )
+
+    code_host.commit_files(REPOSITORY, BRANCH, "Incident inc-001: nil", {"app/a.rb": "a\n", "bin/setup": "b\n"})
+
+    tree, commit, ref = (json.loads(request.content) for request in seen[-3:])
+    assert tree == {
+        "base_tree": "tree1",
+        "tree": [
+            {"path": "app/a.rb", "mode": "100644", "type": "blob", "content": "a\n"},
+            {"path": "bin/setup", "mode": "100755", "type": "blob", "content": "b\n"},
+        ],
+    }
+    assert commit == {"message": "Incident inc-001: nil", "tree": "tree2", "parents": ["head1"]}
+    assert ref == {"sha": "commit2", "force": False}
+
+
+def test_open_pull_request_and_label_it() -> None:
+    seen: list[httpx.Request] = []
+    url = f"https://github.com/{REPOSITORY}/pull/7"
+    code_host = host(
+        {
+            f"POST /repos/{REPOSITORY}/pulls": respond(201, {"number": 7, "html_url": url}),
+            f"POST /repos/{REPOSITORY}/issues/7/labels": respond(200, []),
+        },
+        seen,
+    )
+
+    pull_request = code_host.open_pull_request(REPOSITORY, BRANCH, "drill/nil-profile", "Title", "Body")
+    code_host.add_label(REPOSITORY, pull_request, "incident-drill")
+
+    assert pull_request == PullRequest(number=7, url=url)
+    assert [json.loads(request.content) for request in seen] == [
+        {"title": "Title", "body": "Body", "head": BRANCH, "base": "drill/nil-profile"},
+        {"labels": ["incident-drill"]},
+    ]
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [[], [{"path": "app/a.rb", "mode": "120000", "type": "blob"}]],
+    ids=["missing from a truncated tree", "symlink"],
+)
+def test_commit_files_refuses_a_path_that_is_not_known_to_be_a_regular_file(entries: list[dict[str, str]]) -> None:
+    seen: list[httpx.Request] = []
+    git = f"/repos/{REPOSITORY}/git"
+    code_host = host(
+        {
+            f"GET {git}/ref/heads/{BRANCH}": respond(200, {"object": {"sha": "head1"}}),
+            f"GET {git}/commits/head1": respond(200, {"tree": {"sha": "tree1"}}),
+            f"GET {git}/trees/tree1?recursive=1": respond(200, {"truncated": not entries, "tree": entries}),
+        },
+        seen,
+    )
+
+    with pytest.raises(GitHubError, match="app/a.rb is not a regular file"):
+        code_host.commit_files(REPOSITORY, BRANCH, "Incident inc-001: nil", {"app/a.rb": "a\n"})
+    assert {request.method for request in seen} == {"GET"}

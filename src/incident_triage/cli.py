@@ -18,7 +18,7 @@ from .config import (
 )
 from .diagnose import ProposedFix
 from .language_model import LanguageModel
-from .proposal import Action, Proposal
+from .proposal import ACTION_NAMES, Proposal
 from .service import IncidentService, NotATargetRepository
 from .target_repositories import TargetRepositories
 
@@ -73,11 +73,8 @@ def _write_proposal(stdout: TextIO, proposal: Proposal) -> None:
     for issue in proposal.critic_review.issues:
         stdout.write(f"  {issue}\n")
     options = proposal.action_options
-    stdout.write(f"Default Action: {_ACTION_NAMES[options.default_action]}\n")
+    stdout.write(f"Default Action: {ACTION_NAMES[options.default_action]}\n")
     stdout.write(f"Pull Request allowed: {'yes' if options.pull_request_allowed else 'no'}\n")
-
-
-_ACTION_NAMES: dict[Action, str] = {"issue": "Issue", "pull_request": "Pull Request"}
 
 
 def _write_proposed_fix(stdout: TextIO, fix: ProposedFix) -> None:

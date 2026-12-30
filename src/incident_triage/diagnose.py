@@ -76,6 +76,10 @@ class ProposedFix(BaseModel):
     def has_patch(self) -> bool:
         return self.patch.unified_diff is not None
 
+    def replacements_in_patch(self) -> list[Replacement]:
+        """The blocks the patch was generated from: the fix's, and the test's when it is part of the patch."""
+        return [*self.replacements, *(self.suggested_test.replacements if self.test_in_patch else [])]
+
     def describe(self) -> str:
         """The fix as text for a model prompt: what was proposed, and the diff or why there is none."""
         lines = [
