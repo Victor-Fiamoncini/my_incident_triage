@@ -1,18 +1,20 @@
 """Deterministic removal of secrets and PII. No language model is involved.
 
-Text is scrubbed by an ordered list of redaction rules; metadata is first filtered
-by a key allowlist and its remaining values are scrubbed the same way.
+Text is scrubbed by an ordered list of redaction rules, applied to it as received and percent-decoded; only what they
+recognize is replaced, in the text as received. Metadata is first filtered by a key allowlist and
+its remaining values are scrubbed the same way.
 """
 
 import re
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
-from urllib.parse import unquote
 
 from pydantic import BaseModel, ConfigDict
 
 from .alert import Alert, Frame
+from .percent_encoding import Reading, readings
 
 METADATA_ALLOWLIST: frozenset[str] = frozenset(
     {"route", "http_method", "controller", "action", "job_class", "release", "runtime", "host"}
@@ -24,7 +26,24 @@ _SECRET_KEY = (
 )
 _SECRET_KEY_NAME = re.compile(rf"^{_SECRET_KEY}$", re.IGNORECASE)
 
-type Replacement = str | Callable[[re.Match[str]], str]
+_MASK = re.compile(r"\[REDACTED(?::\w+)?\]")
+
+
+@dataclass(frozen=True)
+class _Rule:
+    """Masks with `mask` the `secret` group of each match of `pattern`, or the whole match if it has no such group."""
+
+    pattern: re.Pattern[str]
+    mask: str
+    accepts: Callable[[str], bool] = lambda _: True
+
+    def secrets_in(self, text: str) -> list[tuple[int, int]]:
+        group = "secret" if "secret" in self.pattern.groupindex else 0
+        return [
+            match.span(group)
+            for match in self.pattern.finditer(text)
+            if self.accepts(match.group(group)) and not _MASK.fullmatch(match.group(group))
+        ]
 
 
 def _luhn_valid(digits: str) -> bool:
@@ -49,67 +68,63 @@ def _cpf_valid(digits: str) -> bool:
     return True
 
 
-def _mask_card(match: re.Match[str]) -> str:
-    digits = re.sub(r"\D", "", match.group(0))
-    return "[REDACTED:card]" if 13 <= len(digits) <= 19 and _luhn_valid(digits) else match.group(0)
+def _is_card(text: str) -> bool:
+    digits = re.sub(r"\D", "", text)
+    return 13 <= len(digits) <= 19 and _luhn_valid(digits)
 
 
-def _mask_cpf(match: re.Match[str]) -> str:
-    return "[REDACTED:cpf]" if _cpf_valid(match.group(0)) else match.group(0)
-
-
-_RULES: list[tuple[re.Pattern[str], Replacement]] = [
+_RULES: list[_Rule] = [
     # PEM private keys.
-    (
+    _Rule(
         re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.DOTALL),
         "[REDACTED:private_key]",
     ),
     # Credentials embedded in URLs: scheme://user:password@host (the password may itself contain '@').
-    (re.compile(r"(\b[a-z][a-z0-9+.-]*://[^\s:/@]+:)[^\s/]+(@)", re.IGNORECASE), r"\1[REDACTED]\2"),
+    _Rule(re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s:/@]+:(?P<secret>[^\s/]+)@", re.IGNORECASE), "[REDACTED]"),
     # Authorization header: whatever the scheme, the rest of the value goes.
-    (
-        re.compile(r"""(\bauthorization["']?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\r\n]+)""", re.IGNORECASE),
-        r"\1[REDACTED]",
+    _Rule(
+        re.compile(r"""\bauthorization["']?\s*[:=]\s*(?P<secret>"[^"\n]*"|'[^'\n]*'|[^\r\n]+)""", re.IGNORECASE),
+        "[REDACTED]",
     ),
     # Authorization schemes appearing anywhere else.
-    (re.compile(r"\b(Bearer|Basic|Token)\s+[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE), r"\1 [REDACTED]"),
+    _Rule(re.compile(r"\b(?:Bearer|Basic|Token)\s+(?P<secret>[A-Za-z0-9\-._~+/]+=*)", re.IGNORECASE), "[REDACTED]"),
     # Well-known token formats.
-    (re.compile(r"\beyJ[\w-]+\.[\w-]+\.[\w-]+"), "[REDACTED:jwt]"),
-    (re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,})"), "[REDACTED:github_token]"),
-    (re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"), "[REDACTED:aws_access_key]"),
-    (re.compile(r"\b[rsp]k_(?:live|test)_[A-Za-z0-9]{8,}"), "[REDACTED:api_key]"),
-    (re.compile(r"\bsk-[A-Za-z0-9_-]{20,}"), "[REDACTED:api_key]"),
-    (re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"), "[REDACTED:slack_token]"),
-    (re.compile(r"\bAIza[\w-]{35}\b"), "[REDACTED:google_api_key]"),
+    _Rule(re.compile(r"\beyJ[\w-]+\.[\w-]+\.[\w-]+"), "[REDACTED:jwt]"),
+    _Rule(re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,})"), "[REDACTED:github_token]"),
+    _Rule(re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"), "[REDACTED:aws_access_key]"),
+    _Rule(re.compile(r"\b[rsp]k_(?:live|test)_[A-Za-z0-9]{8,}"), "[REDACTED:api_key]"),
+    _Rule(re.compile(r"\bsk-[A-Za-z0-9_-]{20,}"), "[REDACTED:api_key]"),
+    _Rule(re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"), "[REDACTED:slack_token]"),
+    _Rule(re.compile(r"\bAIza[\w-]{35}\b"), "[REDACTED:google_api_key]"),
     # key=value / key: value / "key": "value" where the key names a secret; quoted values go whole.
-    (
+    _Rule(
         re.compile(
-            rf"""(?P<key>["']?\b{_SECRET_KEY}["']?\s*[:=]\s*)"""
-            r"""(?:"(?!\[REDACTED)[^"\n]*"|'(?!\[REDACTED)[^'\n]*'|(?!\[REDACTED|(?:Bearer|Basic|Token)\s)[^\s"'&,;}]+)""",
+            rf"""["']?\b{_SECRET_KEY}["']?\s*[:=]\s*"""
+            r"""(?P<secret>"(?!\[REDACTED)[^"\n]*"|'(?!\[REDACTED)[^'\n]*'|(?!\[REDACTED|(?:Bearer|Basic|Token)\s)[^\s"'&,;}]+)""",
             re.IGNORECASE,
         ),
-        r"\g<key>[REDACTED]",
+        "[REDACTED]",
     ),
     # AWS secret access keys: 40 base64 characters mixing cases and digits (git SHAs are lowercase hex).
-    (
+    _Rule(
         re.compile(
             r"(?<![A-Za-z0-9/+=])(?=[A-Za-z0-9/+=]*[A-Z])(?=[A-Za-z0-9/+=]*[a-z])(?=[A-Za-z0-9/+=]*\d)[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=])"
         ),
         "[REDACTED:aws_secret_key]",
     ),
     # PII.
-    (re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b"), "[REDACTED:email]"),
-    (re.compile(r"\b(?:\d[ -]?){12,18}\d\b"), _mask_card),
-    (re.compile(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b"), "[REDACTED:cpf]"),
-    (re.compile(r"\b\d{11}\b"), _mask_cpf),
-    (re.compile(r"\b\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}\b"), "[REDACTED:cnpj]"),
-    (
+    _Rule(re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b"), "[REDACTED:email]"),
+    _Rule(re.compile(r"\b(?:\d[ -]?){12,18}\d\b"), "[REDACTED:card]", _is_card),
+    _Rule(re.compile(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b"), "[REDACTED:cpf]"),
+    _Rule(re.compile(r"\b\d{11}\b"), "[REDACTED:cpf]", _cpf_valid),
+    _Rule(re.compile(r"\b\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}\b"), "[REDACTED:cnpj]"),
+    _Rule(
         re.compile(r"(?:\+\d{1,3}[\s.-]?)?\(?\b\d{2,3}\)?[\s.-]?\d{3,5}[\s.-]\d{4}\b"),
         "[REDACTED:phone]",
     ),
-    (re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b"), "[REDACTED:ip]"),
+    _Rule(re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b"), "[REDACTED:ip]"),
     # IPv6, full or compressed (lowercase hex, so Ruby constants like Foo::Bar are left alone).
-    (
+    _Rule(
         re.compile(
             r"(?<![\w:])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}"
             r"|(?:[0-9a-f]{1,4}:)*[0-9a-f]{0,4}::(?:[0-9a-f]{1,4}:)*[0-9a-f]{1,4})(?![\w:])"
@@ -119,28 +134,69 @@ _RULES: list[tuple[re.Pattern[str], Replacement]] = [
 ]
 
 
-def scrub(text: str) -> str:
-    """Return `text` with every secret and piece of PII the rules recognize masked.
+@dataclass(frozen=True)
+class _Finding:
+    """A span of the original text holding a secret, and the mask that replaces it."""
 
-    Percent-encoded text is decoded first, so `email=jane%40example.com` cannot slip through.
+    start: int
+    end: int
+    mask: str
+
+
+def scrub(text: str) -> str:
+    """Return `text` with every secret and piece of PII the rules recognize masked, and the rest exactly as received.
+
+    Secrets hidden by percent-encoding, however many times, are recognized too: `email=jane%40example.com`.
     """
-    text = unquote(text)
-    for pattern, replacement in _RULES:
-        text = pattern.sub(replacement, text)
+    # Again until nothing is found: a mask can bring out a secret next to it, and `contains_secret` must agree.
+    while findings := _findings(text):
+        pieces, position = [], 0
+        for finding in findings:
+            pieces += [text[position : finding.start], finding.mask]
+            position = finding.end
+        text = "".join([*pieces, text[position:]])
     return text
 
 
 def contains_secret(text: str) -> bool:
-    """Whether any rule of `scrub` would mask something in `text`. Text already masked does not count."""
-    decoded = unquote(text)
-    return any(pattern.sub(replacement, decoded) != decoded for pattern, replacement in _RULES)
+    """Whether `scrub` would mask something in `text`. Text already masked does not count."""
+    return bool(_findings(text))
+
+
+def _findings(text: str) -> list[_Finding]:
+    """What to mask in `text`, in order: the union of what the rules recognize in each of its readings."""
+    found = [finding for reading in readings(text) for finding in _findings_in(reading)]
+    union: list[_Finding] = []
+    for finding in sorted(found, key=lambda finding: finding.start):
+        if not union or finding.start >= union[-1].end:
+            union.append(finding)
+            continue
+        previous = union[-1]
+        # The widest finding names the mask; of two equal ones, the one from the most decoded reading.
+        widest = finding if finding.end - finding.start >= previous.end - previous.start else previous
+        union[-1] = _Finding(previous.start, max(previous.end, finding.end), widest.mask)
+    return union
+
+
+def _findings_in(reading: Reading) -> list[_Finding]:
+    """What the rules recognize in one reading, each rule seeing what the ones before it masked."""
+    found: list[_Finding] = []
+    for rule in _RULES:
+        if spans := rule.secrets_in(reading.text):
+            found += [_Finding(*reading.origin(*span), rule.mask) for span in spans]
+            reading = reading.replaced((*span, rule.mask) for span in spans)
+    return found
+
+
+def _names_a_secret(key: str) -> bool:
+    return any(_SECRET_KEY_NAME.match(reading.text) for reading in readings(key))
 
 
 def _scrub_value(value: Any) -> Any:
     """Scrub a metadata value, masking whole values held under keys that name a secret."""
     if isinstance(value, dict):
         return {
-            scrub(str(key)): "[REDACTED]" if _SECRET_KEY_NAME.match(str(key)) else _scrub_value(item)
+            scrub(str(key)): "[REDACTED]" if _names_a_secret(str(key)) else _scrub_value(item)
             for key, item in value.items()
         }
     if isinstance(value, list | tuple):
