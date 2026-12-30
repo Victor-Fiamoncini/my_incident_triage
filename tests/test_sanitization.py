@@ -227,6 +227,12 @@ def test_text_without_a_secret_keeps_its_percent_encoding(run_cli: RunCli, messa
         ("postgres://app:p%40ss@db.internal/prod", "postgres://app:[REDACTED]@db.internal/prod"),
         # A SQL wildcard next to digits only looks like percent-encoding.
         ("LIKE '%12345678909%'", "LIKE '%[REDACTED:cpf]%'"),
+        ("LIKE '%98765432100%'", "LIKE '%[REDACTED:cpf]%'"),
+        ("LIKE '%23456789173%'", "LIKE '%[REDACTED:cpf]%'"),
+        ("LIKE '%987.654.321-00%'", "LIKE '%[REDACTED:cpf]%'"),
+        ("LIKE '%23.456.789/0001-10%'", "LIKE '%[REDACTED:cnpj]%'"),
+        ("LIKE '%2223000048400011%'", "LIKE '%[REDACTED:card]%'"),
+        ("LIKE '%adam@example.com%'", "LIKE '%[REDACTED:email]%'"),
     ],
 )
 def test_only_the_secret_is_masked_in_percent_encoded_text(run_cli: RunCli, message: str, expected: str) -> None:

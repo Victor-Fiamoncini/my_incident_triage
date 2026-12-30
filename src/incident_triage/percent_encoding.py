@@ -6,13 +6,16 @@ from dataclasses import dataclass
 
 _ESCAPE = re.compile(r"%[0-9A-Fa-f]{2}")
 
+_LONE_BYTE = re.compile(r"(?<!%[89A-Fa-f][0-9A-Fa-f])%[89A-Fa-f][0-9A-Fa-f](?!%[89A-Fa-f][0-9A-Fa-f])")
+"""An escape of one non-ASCII byte with no other beside it, which cannot be UTF-8."""
+
 _OPAQUE = "\ue000"
 """Stands for an escape in a reading that leaves it encoded: not a word character, a space nor a delimiter."""
 
 _MAX_SINGLE_LEVELS = 4
 """Levels of encoding read one by one; deeper ones are decoded all at once, so nesting cannot make reading slow."""
 
-_BYTE = 0xDC00
+_BYTE_OFFSET = 0xDC00
 """Offset holding a decoded non-ASCII byte as a lone surrogate until its UTF-8 sequence is complete."""
 _BYTES = re.compile("[\udc80-\udcff]+")
 
@@ -24,6 +27,11 @@ class Reading:
     text: str
     starts: Sequence[int]
     ends: Sequence[int]
+
+    @classmethod
+    def as_received(cls, text: str) -> Reading:
+        """`text` itself, with anything that looks like an escape read as plain characters."""
+        return cls(text, range(len(text)), range(1, len(text) + 1))
 
     def origin(self, start: int, end: int) -> tuple[int, int]:
         """The span of the original text that `text[start:end]` came from."""
@@ -48,12 +56,12 @@ class Reading:
 
 
 def readings(text: str) -> Iterator[Reading]:
-    """`text` as received, then percent-decoded level by level until nothing is left to decode.
+    """`text` with its escapes recognized, then percent-decoded level by level until nothing is left to decode.
 
     While a level still has escapes, those that hide a delimiter stay opaque in it: in `password=a%26b` the `%26` is
     part of the value, although in the next level it looks like the end of it.
     """
-    level = Reading(text, range(len(text)), range(1, len(text) + 1))
+    level = Reading.as_received(text)
     depth = 0
     while _ESCAPE.search(level.text):
         yield _with_opaque_escapes(level)
@@ -71,8 +79,12 @@ def _with_opaque_escapes(level: Reading) -> Reading:
             if char in "_.-[]":
                 # Part of a name, not a delimiter: `user%5Bpassword%5D=` names a secret.
                 yield *match.span(), char
-            elif char.isascii() and (char.isalnum() or (char < " " and char not in "\t\r\n")):
-                # Hardly ever encoded: more likely a `%` before a number or word, as in `LIKE '%12345678909%'`.
+            elif (
+                (char.isascii() and char.isalnum())
+                or (char < " " and char not in "\t\r\n")
+                or _LONE_BYTE.match(level.text, match.start())
+            ):
+                # Hardly ever an escape: more likely a `%` before a number or word, as in `LIKE '%adam@example.com%'`.
                 continue
             else:
                 yield *match.span(), _OPAQUE
@@ -92,7 +104,7 @@ def _decoded(level: Reading, *, nested: bool) -> Reading:
         ends.append(end)
         while len(chars) - 3 >= settled and _ESCAPE.fullmatch(escape := "".join(chars[-3:])):
             byte = int(escape[1:], 16)
-            chars[-3:] = [chr(byte) if byte < 0x80 else chr(_BYTE + byte)]
+            chars[-3:] = [chr(byte) if byte < 0x80 else chr(_BYTE_OFFSET + byte)]
             del starts[-2:]
             ends[-3:] = ends[-1:]
             if not nested:
@@ -104,7 +116,7 @@ def _decoded(level: Reading, *, nested: bool) -> Reading:
 def _utf8_characters(text: str) -> Iterator[tuple[int, int, str]]:
     """What replaces the decoded bytes in `text`: the character of each UTF-8 sequence, U+FFFD for an invalid byte."""
     for run in _BYTES.finditer(text):
-        raw = bytes(ord(char) - _BYTE for char in run.group())
+        raw = bytes(ord(char) - _BYTE_OFFSET for char in run.group())
         position = 0
         while position < len(raw):
             char, length = "\ufffd", 1

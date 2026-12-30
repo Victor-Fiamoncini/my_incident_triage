@@ -36,6 +36,8 @@ class _Rule:
     pattern: re.Pattern[str]
     mask: str
     accepts: Callable[[str], bool] = lambda _: True
+    document: bool = False
+    """Whether it recognizes a document or card number, distinctive enough to look for across what may be an escape."""
 
     def secrets_in(self, text: str) -> list[tuple[int, int]]:
         group = "secret" if "secret" in self.pattern.groupindex else 0
@@ -114,10 +116,10 @@ _RULES: list[_Rule] = [
     ),
     # PII.
     _Rule(re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b"), "[REDACTED:email]"),
-    _Rule(re.compile(r"\b(?:\d[ -]?){12,18}\d\b"), "[REDACTED:card]", _is_card),
-    _Rule(re.compile(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b"), "[REDACTED:cpf]"),
-    _Rule(re.compile(r"\b\d{11}\b"), "[REDACTED:cpf]", _cpf_valid),
-    _Rule(re.compile(r"\b\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}\b"), "[REDACTED:cnpj]"),
+    _Rule(re.compile(r"\b(?:\d[ -]?){12,18}\d\b"), "[REDACTED:card]", _is_card, document=True),
+    _Rule(re.compile(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b"), "[REDACTED:cpf]", document=True),
+    _Rule(re.compile(r"\b\d{11}\b"), "[REDACTED:cpf]", _cpf_valid, document=True),
+    _Rule(re.compile(r"\b\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}\b"), "[REDACTED:cnpj]", document=True),
     _Rule(
         re.compile(r"(?:\+\d{1,3}[\s.-]?)?\(?\b\d{2,3}\)?[\s.-]?\d{3,5}[\s.-]\d{4}\b"),
         "[REDACTED:phone]",
@@ -143,6 +145,9 @@ class _Finding:
     mask: str
 
 
+_DOCUMENT_RULES = [rule for rule in _RULES if rule.document]
+
+
 def scrub(text: str) -> str:
     """Return `text` with every secret and piece of PII the rules recognize masked, and the rest exactly as received.
 
@@ -165,7 +170,14 @@ def contains_secret(text: str) -> bool:
 
 def _findings(text: str) -> list[_Finding]:
     """What to mask in `text`, in order: the union of what the rules recognize in each of its readings."""
-    found = [finding for reading in readings(text) for finding in _findings_in(reading)]
+    found: list[_Finding] = []
+    levels = list(readings(text))
+    if len(levels) > 1:
+        # What looks like an escape may not be one: `LIKE '%23456789173%'` holds a CPF, not a `#` and nine digits. The
+        # other rules would take harmless text for a secret here: `%20123-4567` for the phone `20123-4567`.
+        found += _findings_in(Reading.as_received(text), _DOCUMENT_RULES)
+    for reading in levels:
+        found += _findings_in(reading, _RULES)
     union: list[_Finding] = []
     for finding in sorted(found, key=lambda finding: finding.start):
         if not union or finding.start >= union[-1].end:
@@ -178,10 +190,10 @@ def _findings(text: str) -> list[_Finding]:
     return union
 
 
-def _findings_in(reading: Reading) -> list[_Finding]:
+def _findings_in(reading: Reading, rules: list[_Rule]) -> list[_Finding]:
     """What the rules recognize in one reading, each rule seeing what the ones before it masked."""
     found: list[_Finding] = []
-    for rule in _RULES:
+    for rule in rules:
         if spans := rule.secrets_in(reading.text):
             found += [_Finding(*reading.origin(*span), rule.mask) for span in spans]
             reading = reading.replaced((*span, rule.mask) for span in spans)
